@@ -1,0 +1,88 @@
+*sherpa.txt*    Interactive AI pairing, one reviewed change at a time
+
+==============================================================================
+INTRODUCTION                                                          *sherpa*
+
+Sherpa drives a local agent CLI in read-only mode. The agent plans, pauses for
+your decisions, and proposes one change at a time as an inline diff. Nothing is
+applied until you accept it. See README.md for installation and a walkthrough.
+
+==============================================================================
+SETUP                                                          *sherpa-setup*
+
+>lua
+    require("sherpa").setup({
+      provider = "claude",          -- "claude", "codex", "fake" or your own
+      timeout_ms = 300000,
+      follow = true,
+      write_on_accept = true,
+      panel = { height = 14, plan_width = 48 },
+      mappings = { prefix = "<leader>a" },  -- false disables mappings
+    })
+<
+Calling setup() is optional. Without it the |:Sherpa| command works with the
+defaults and no mappings are defined.
+
+==============================================================================
+COMMANDS                                                    *sherpa-commands*
+
+                                                                    *:Sherpa*
+:Sherpa start [goal]     Start a session in the current working directory.
+:Sherpa accept           Accept the plan, or apply the change under review.
+:[range]Sherpa ask [q]   Ask a question. The current line, or the range, is
+                         sent as context together with the change under review.
+:Sherpa revise [text]    Ask the agent to revise the plan or the change.
+:Sherpa edit             Open the proposed file text in a scratch buffer.
+                         Writing that buffer submits your version: the preview
+                         is updated and the agent reviews it. You stay in
+                         control of whether it is applied.
+:Sherpa discard          Drop the change or the plan. Nothing is applied.
+:Sherpa replan [reason]  Plan the remaining work again. Done steps are kept.
+:Sherpa next             Continue after a pause, cancel, error or stale change.
+:Sherpa decide [answer]  Answer the pending decision with an option number or
+                         free text. Without an argument a prompt opens.
+:Sherpa cancel           Kill the running agent turn.
+:Sherpa stop             End the session and clear the preview.
+:Sherpa goto             Jump to the change under review.
+:Sherpa back             Jump back to the view before the last jump.
+:Sherpa follow [on|off]  Set or toggle follow mode.
+:Sherpa panel            Toggle the bottom panel.
+:Sherpa status           Print the session state.
+
+==============================================================================
+MAPPINGS                                                    *sherpa-mappings*
+
+With the default prefix `<leader>a`:
+
+    <leader>as  start        <leader>ap  replan
+    <leader>aa  accept       <leader>an  next
+    <leader>aq  ask (n, x)   <leader>ac  decide
+    <leader>ar  revise       <leader>ax  cancel
+    <leader>ae  edit         <leader>af  goto
+    <leader>ad  discard      <leader>ab  back
+    <leader>ao  follow       <leader>at  panel
+
+Keys that are already mapped when setup() runs are not replaced. They are
+listed by `:checkhealth sherpa`.
+
+Panel: <CR> on an activity line that names a file opens it, q hides the panel.
+Prompts: <CR> sends, <C-j> inserts a newline, <Esc> in normal mode cancels.
+
+==============================================================================
+SAFETY                                                        *sherpa-safety*
+
+- The agent runs read-only. Only accepting a change modifies a buffer or file.
+- Paths outside the working directory are rejected.
+- A change whose buffer text changed after it was generated is stale and is
+  never applied. Undo your edit, or use `:Sherpa next` to regenerate it.
+- A buffer that already had unsaved changes is not written on accept.
+- Accepting is one undo step.
+
+==============================================================================
+HIGHLIGHTS                                                *sherpa-highlights*
+
+SherpaAdd, SherpaDelete, SherpaAddSign, SherpaDeleteSign, SherpaHint,
+SherpaActivity, SherpaTitle, SherpaUser, SherpaAgent, SherpaOk, SherpaBusy,
+SherpaWaiting. All are default links and can be overridden.
+
+ vim:tw=78:ts=8:ft=help:norl:
