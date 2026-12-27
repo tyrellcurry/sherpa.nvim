@@ -1,0 +1,24 @@
+local config = require("sherpa.config")
+
+local M = {}
+
+--- Run one agent turn.
+--- request: { kind, prompt, cwd, session }
+--- callbacks: on_activity({ text, file? }), on_done(err, text)
+--- @return { cancel: fun() }
+function M.run(request, callbacks)
+  local name = config.options.provider
+  local pconf = config.options.providers[name]
+  if not pconf then
+    vim.schedule(function()
+      callbacks.on_done("unknown provider: " .. tostring(name))
+    end)
+    return { cancel = function() end }
+  end
+  if pconf.format == "fake" then
+    return require("sherpa.provider.fake").run(pconf, request, callbacks)
+  end
+  return require("sherpa.provider.cli").run(pconf, request, callbacks)
+end
+
+return M

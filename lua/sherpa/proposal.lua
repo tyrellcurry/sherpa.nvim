@@ -1,0 +1,175 @@
+local util = require("sherpa.util")
+local config = require("sherpa.config")
+
+local M = {}
+
+local function count_plain(text, needle)
+  local n, from = 0, 1
+  while true do
+    local s, e = text:find(needle, from, true)
+    if not s then
+      return n
+    end
+    n = n + 1
+    from = e + 1
+  end
+end
+
+--- Apply search/replace edits to text. Every search must match exactly once.
+--- @return string|nil text, string|nil err
+function M.apply_edits(text, edits)
+  for i, e in ipairs(edits) do
+    local n = count_plain(text, e.search)
+    if n == 0 then
+      return nil, string.format("edit %d: search text was not found in the current file", i)
+    elseif n > 1 then
+      return nil, string.format("edit %d: search text matches %d places, it must match exactly once", i, n)
+    end
+    local s, en = text:find(e.search, 1, true)
+    text = text:sub(1, s - 1) .. e.replace .. text:sub(en + 1)
+  end
+  return text
+end
+
+--- Turn a validated change response into a proposal. Reads the buffer, never modifies it.
+--- @return table|nil proposal, string|nil err
+function M.build(session, obj)
+  local abs, err = util.resolve_in_root(session.root, obj.file)
+  if not abs then
+    return nil, err
+  end
+  local stat = vim.uv.fs_stat(abs)
+  if stat and stat.type ~= "file" then
+    return nil, "not a regular file: " .. obj.file
+  end
+
+  local bufnr = vim.fn.bufadd(abs)
+  if not vim.api.nvim_buf_is_loaded(bufnr) then
+    local ok, lerr = pcall(vim.fn.bufload, bufnr)
+    if not ok then
+      return nil, "could not load " .. obj.file .. ": " .. tostring(lerr)
+    end
+  end
+  vim.bo[bufnr].buflisted = true
+  local base = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local base_text = util.to_text(base)
+
+  local new_text
+  if obj.create then
+    if stat or base_text ~= "" then
+      return nil, "cannot create " .. obj.file .. ": it already exists, use edits instead"
+    end
+    new_text = obj.content
+  else
+    if not stat and base_text == "" then
+      return nil, "file does not exist: " .. obj.file .. ' (use "create" for new files)'
+    end
+    new_text, err = M.apply_edits(base_text, obj.edits)
+    if not new_text then
+      return nil, err
+    end
+  end
+  if new_text ~= "" and new_text:sub(-1) ~= "\n" then
+    new_text = new_text .. "\n"
+  end
+  if new_text == base_text then
+    return nil, "the proposed change does not modify the file"
+  end
+
+  local step = tonumber(obj.step)
+  local steps = session.plan and session.plan.steps or {}
+  if not step or not steps[step] or steps[step].status == "done" then
+    step = nil
+    for i, st in ipairs(steps) do
+      if st.status ~= "done" then
+        step = i
+        break
+      end
+    end
+  end
+
+  return {
+    file = abs,
+    rel = util.rel(session.root, abs),
+    bufnr = bufnr,
+    base_lines = base,
+    new_lines = util.to_lines(new_text),
+    is_new = not stat,
+    step = step or #steps,
+    step_complete = obj.step_complete ~= false,
+    title = obj.title,
+    explanation = type(obj.explanation) == "string" and obj.explanation or "",
+    stale = false,
+    user_edited = false,
+  }
+end
+
+function M.hunks(p)
+  return util.diff(util.to_text(p.base_lines), util.to_text(p.new_lines), { result_type = "indices" }) or {}
+end
+
+--- First changed line (1-based) in the target buffer.
+function M.first_line(p)
+  local h = M.hunks(p)[1]
+  if not h then
+    return 1
+  end
+  return math.max(h[1], 1)
+end
+
+function M.is_stale(p)
+  if not vim.api.nvim_buf_is_loaded(p.bufnr) then
+    return true
+  end
+  return not util.lines_equal(vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false), p.base_lines)
+end
+
+--- Apply an accepted proposal to its buffer. The only place Sherpa writes.
+--- @return boolean ok, string|nil err
+function M.apply(p)
+  if not vim.api.nvim_buf_is_valid(p.bufnr) or not vim.api.nvim_buf_is_loaded(p.bufnr) then
+    return false, "the target buffer is gone; discard and continue to regenerate"
+  end
+  pcall(vim.cmd.checktime, p.bufnr)
+  if M.is_stale(p) then
+    return false, "stale: the buffer changed after this proposal was generated"
+  end
+  if not vim.bo[p.bufnr].modifiable or vim.bo[p.bufnr].readonly then
+    return false, "the target buffer is not modifiable"
+  end
+
+  local had_unsaved = vim.bo[p.bufnr].modified
+  local hunks = M.hunks(p)
+  if util.to_text(p.base_lines) == "" then
+    vim.api.nvim_buf_set_lines(p.bufnr, 0, -1, false, p.new_lines)
+  else
+    for i = #hunks, 1, -1 do
+      local sa, ca, sb, cb = unpack(hunks[i])
+      local repl = vim.list_slice(p.new_lines, sb, sb + cb - 1)
+      if cb == 0 then
+        repl = {}
+      end
+      if ca == 0 then
+        vim.api.nvim_buf_set_lines(p.bufnr, sa, sa, false, repl)
+      else
+        vim.api.nvim_buf_set_lines(p.bufnr, sa - 1, sa - 1 + ca, false, repl)
+      end
+    end
+  end
+
+  if config.options.write_on_accept and not had_unsaved then
+    local ok, werr = pcall(function()
+      vim.fn.mkdir(vim.fs.dirname(p.file), "p")
+      vim.api.nvim_buf_call(p.bufnr, function()
+        vim.cmd("silent write")
+      end)
+    end)
+    if not ok then
+      return true, "applied to the buffer but writing failed: " .. tostring(werr)
+    end
+    return true
+  end
+  return true, had_unsaved and "applied to the buffer; not written because it had unsaved changes" or nil
+end
+
+return M

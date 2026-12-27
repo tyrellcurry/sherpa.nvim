@@ -1,0 +1,342 @@
+local config = require("sherpa.config")
+
+local M = {}
+
+M.session = nil
+
+local function notify(msg, level)
+  vim.notify("Sherpa: " .. msg, level or vim.log.levels.WARN)
+end
+
+local function active()
+  local s = M.session
+  if s and s.state ~= "stopped" then
+    return s
+  end
+end
+
+local function need_session()
+  local s = active()
+  if not s then
+    notify("no active session. Start one with :Sherpa start")
+  end
+  return s
+end
+
+local function prompt(title, text, fn, allow_empty)
+  if text and (text ~= "" or allow_empty) then
+    return fn(text)
+  end
+  require("sherpa.input").text({ title = title, allow_empty = allow_empty }, fn)
+end
+
+function M.setup_highlights()
+  local links = {
+    SherpaAdd = "DiffAdd",
+    SherpaDelete = "DiffDelete",
+    SherpaAddSign = "Added",
+    SherpaDeleteSign = "Removed",
+    SherpaHint = "Comment",
+    SherpaActivity = "Comment",
+    SherpaTitle = "Title",
+    SherpaUser = "Identifier",
+    SherpaAgent = "Normal",
+    SherpaOk = "DiagnosticOk",
+    SherpaBusy = "DiagnosticInfo",
+    SherpaWaiting = "DiagnosticWarn",
+  }
+  for name, target in pairs(links) do
+    vim.api.nvim_set_hl(0, name, { link = target, default = true })
+  end
+end
+
+M.default_keys = {
+  { "s", "n", "start", "start a session" },
+  { "a", "n", "accept", "accept the plan or change" },
+  { "q", "n", "ask", "ask about this line" },
+  { "q", "x", "ask", "ask about the selection" },
+  { "r", "n", "revise", "request a revision" },
+  { "e", "n", "edit", "edit the proposal by hand" },
+  { "d", "n", "discard", "discard the proposal" },
+  { "p", "n", "replan", "replan the remaining work" },
+  { "n", "n", "next", "continue after a pause" },
+  { "c", "n", "decide", "answer the pending decision" },
+  { "x", "n", "cancel", "cancel the running agent" },
+  { "f", "n", "goto", "show the proposed change" },
+  { "b", "n", "back", "jump back" },
+  { "o", "n", "follow", "toggle follow mode" },
+  { "t", "n", "panel", "toggle the panel" },
+}
+
+M.skipped_mappings = {}
+
+local function setup_mappings()
+  local m = config.options.mappings
+  M.skipped_mappings = {}
+  if not m or not m.prefix then
+    return
+  end
+  for _, k in ipairs(M.default_keys) do
+    local lhs, mode, sub = m.prefix .. k[1], k[2], k[3]
+    if vim.fn.maparg(lhs, mode) ~= "" then
+      table.insert(M.skipped_mappings, mode .. " " .. lhs)
+    elseif mode == "x" then
+      -- Typed from visual mode so the command receives the '<,'> range.
+      vim.keymap.set("x", lhs, ":Sherpa " .. sub .. "<CR>", { silent = true, desc = "Sherpa: " .. k[4] })
+    else
+      vim.keymap.set("n", lhs, "<Cmd>Sherpa " .. sub .. "<CR>", { desc = "Sherpa: " .. k[4] })
+    end
+  end
+end
+
+function M.setup(opts)
+  config.setup(opts)
+  M.setup_highlights()
+  setup_mappings()
+end
+
+-- Actions ----------------------------------------------------------------------
+
+function M.start(goal)
+  if active() and M.session.state ~= "done" then
+    return notify("a session is already running. Use :Sherpa stop first")
+  end
+  prompt("Sherpa: what do you want to build or change?", goal, function(text)
+    M.setup_highlights()
+    M.session = require("sherpa.session").new(text)
+    M.session:start()
+  end)
+end
+
+function M.accept()
+  local s = need_session()
+  return s and s:accept()
+end
+
+--- Capture the current line or the given line range as question context.
+function M.context(line1, line2)
+  local buf = vim.api.nvim_get_current_buf()
+  if vim.b[buf].sherpa or vim.bo[buf].buftype ~= "" then
+    return nil
+  end
+  line1 = line1 or vim.api.nvim_win_get_cursor(0)[1]
+  line2 = line2 or line1
+  local max = config.options.context.max_selection_lines
+  local lines = vim.api.nvim_buf_get_lines(buf, line1 - 1, math.min(line2, line1 + max - 1), false)
+  local name = vim.api.nvim_buf_get_name(buf)
+  local root = require("sherpa.util").realpath(vim.fn.getcwd())
+  return {
+    file = name ~= "" and require("sherpa.util").rel(root, require("sherpa.util").realpath(name)) or nil,
+    start_line = line1,
+    end_line = line1 + #lines - 1,
+    lines = lines,
+  }
+end
+
+--- Ask a question. ctx is captured before any prompt opens.
+function M.ask(question, ctx)
+  local s = need_session()
+  if not s then
+    return
+  end
+  if ctx == nil then
+    ctx = M.context()
+  end
+  local title = "Ask Sherpa"
+  if ctx then
+    title = string.format("Ask Sherpa about %s:%d", ctx.file or "buffer", ctx.start_line)
+    if ctx.end_line ~= ctx.start_line then
+      title = title .. "-" .. ctx.end_line
+    end
+  end
+  prompt(title, question, function(text)
+    s:ask(text, ctx or nil)
+  end)
+end
+
+function M.revise(feedback)
+  local s = need_session()
+  if not s then
+    return
+  end
+  if s.state ~= "plan_review" and s.state ~= "change_review" then
+    return notify("there is nothing to revise right now")
+  end
+  prompt("Sherpa: what should change?", feedback, function(text)
+    s:revise(text)
+  end)
+end
+
+function M.edit()
+  local s = need_session()
+  return s and s:edit()
+end
+
+function M.discard()
+  local s = need_session()
+  return s and s:discard()
+end
+
+function M.replan(reason)
+  local s = need_session()
+  if not s then
+    return
+  end
+  prompt("Sherpa: why replan? (may be empty)", reason, function(text)
+    s:replan(text)
+  end, true)
+end
+
+function M.next()
+  local s = need_session()
+  return s and s:next()
+end
+
+function M.decide(answer)
+  local s = need_session()
+  if not s then
+    return
+  end
+  local d = s.pending_decision
+  if not d then
+    return notify("there is no pending decision")
+  end
+  if answer and answer ~= "" then
+    return s:decide(tonumber(answer) or answer)
+  end
+  require("sherpa.input").choose(d, function(choice)
+    s:decide(choice)
+  end)
+end
+
+function M.cancel()
+  local s = need_session()
+  return s and s:cancel()
+end
+
+function M.stop()
+  local s = need_session()
+  if s then
+    s:stop()
+  end
+end
+
+--- Show the change under review and move there.
+function M.goto_change()
+  local s = need_session()
+  if not s then
+    return
+  end
+  local p = s.proposal
+  if not p then
+    return notify("there is no proposal to show")
+  end
+  require("sherpa.nav").show(p.bufnr, require("sherpa.proposal").first_line(p), true)
+end
+
+function M.back()
+  if not require("sherpa.nav").back() then
+    notify("nothing to jump back to", vim.log.levels.INFO)
+  end
+end
+
+function M.follow(value)
+  local s = need_session()
+  if not s then
+    return
+  end
+  if value == "on" or value == "off" then
+    s.follow = value == "on"
+  else
+    s.follow = not s.follow
+  end
+  notify("follow mode " .. (s.follow and "on" or "off (explore)"), vim.log.levels.INFO)
+  s:refresh()
+end
+
+function M.panel()
+  require("sherpa.panel").toggle()
+  if M.session and require("sherpa.panel").is_open() then
+    M.session:refresh()
+  end
+end
+
+function M.status()
+  local s = M.session
+  if not s then
+    return notify("no session", vim.log.levels.INFO)
+  end
+  notify(
+    string.format(
+      "state=%s busy=%s provider=%s accepted=%d decisions=%d",
+      s.state,
+      s.busy and s.busy.kind or "no",
+      config.options.provider,
+      #s.accepted,
+      #s.decisions
+    ),
+    vim.log.levels.INFO
+  )
+end
+
+-- :Sherpa ------------------------------------------------------------------------
+
+M.subcommands = {
+  start = function(a)
+    M.start(a.text)
+  end,
+  accept = M.accept,
+  ask = function(a)
+    local ctx
+    if a.range > 0 then
+      ctx = M.context(a.line1, a.line2)
+    end
+    M.ask(a.text, ctx)
+  end,
+  revise = function(a)
+    M.revise(a.text)
+  end,
+  edit = M.edit,
+  discard = M.discard,
+  replan = function(a)
+    M.replan(a.text)
+  end,
+  next = M.next,
+  decide = function(a)
+    M.decide(a.text)
+  end,
+  cancel = M.cancel,
+  stop = M.stop,
+  ["goto"] = M.goto_change,
+  back = M.back,
+  follow = function(a)
+    M.follow(a.text)
+  end,
+  panel = M.panel,
+  status = M.status,
+}
+
+function M.command(opts)
+  local sub, rest = opts.args:match("^%s*(%S*)%s*(.-)%s*$")
+  if sub == "" then
+    sub = M.session and "panel" or "start"
+  end
+  local fn = M.subcommands[sub]
+  if not fn then
+    return notify("unknown subcommand: " .. sub)
+  end
+  fn({ text = rest ~= "" and rest or nil, range = opts.range, line1 = opts.line1, line2 = opts.line2 })
+end
+
+function M.complete(arglead, cmdline)
+  if cmdline:match("^%s*%S*Sherpa%s+%S*$") or cmdline:match("Sherpa%s+%S*$") then
+    local names = vim.tbl_keys(M.subcommands)
+    table.sort(names)
+    return vim.tbl_filter(function(n)
+      return n:sub(1, #arglead) == arglead
+    end, names)
+  end
+  return {}
+end
+
+return M
