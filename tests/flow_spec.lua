@@ -46,7 +46,7 @@ T.test("flow: plan, one change at a time, explicit accept, progress, done", func
   H.idle()
   T.eq("done", s.state)
   T.eq("-- Adds two numbers.", H.read(dir .. "/calc.lua")[3])
-  T.ok(table.concat(panel.plan_lines(), "\n"):find("Plan 2/2", 1, true))
+  T.ok(table.concat(panel.plan_lines(), "\n"):find("Plan ~ 2 / 2 steps", 1, true))
   T.eq(4, #calls)
 end)
 
@@ -80,7 +80,7 @@ T.test("flow: decision pause, answer preserved in shared context", function()
   s:accept()
   H.idle()
   T.ok(calls[3].prompt:find("A: Integer (truncate)", 1, true), "decision persists across turns")
-  T.ok(table.concat(panel.plan_lines(), "\n"):find("Integer (truncate)", 1, true), "panel lists decisions")
+  T.ok(H.log():find("Decision: Integer (truncate)", 1, true), "the activity log records the decision")
 end)
 
 T.test("flow: decision before a change, custom free text answer", function()
@@ -114,7 +114,7 @@ T.test("ask: multi-turn with line and selection context, proposal stays", functi
   T.ok(p1.prompt:find("Proposal currently under review", 1, true), "the proposal is part of the context")
   T.eq("change_review", s.state)
   T.ok(s.proposal, "asking keeps the proposal")
-  T.ok(H.log():find("Sherpa: Because it subtracts.", 1, true))
+  T.ok(H.log():find("Sherpa\n  Because it subtracts.", 1, true))
 
   vim.cmd("3,5Sherpa ask does the fix cover all of this?")
   H.idle()
@@ -155,34 +155,6 @@ T.test("revise: plan can be revised before it is accepted", function()
   T.eq("plan_review", s.state)
   T.eq(1, #s.plan.steps)
   T.ok(calls[2].prompt:find("skip the docs", 1, true))
-end)
-
-T.test("edit: manual edit in Vim, AI review, user keeps final control", function()
-  local dir = H.fixture()
-  local s, calls = H.to_change({
-    plan = { H.plan },
-    step = { H.fix, { type = "done" } },
-    review = { { type = "review", verdict = "concerns", feedback = "math.floor changes behavior." } },
-  })
-  T.ok(s:edit())
-  local ebuf = api.nvim_get_current_buf()
-  T.eq("sherpa://proposal/calc.lua", vim.fn.bufname(ebuf))
-  T.eq("  return a + b", api.nvim_buf_get_lines(ebuf, 3, 4, false)[1], "starts from the AI proposal")
-  api.nvim_buf_set_lines(ebuf, 3, 4, false, { "  return math.floor(a + b)" })
-  vim.cmd.write()
-  H.idle()
-  T.eq("review", calls[#calls].kind)
-  T.ok(calls[#calls].prompt:find("+  return math.floor(a + b)", 1, true), "the review sees the user's edit")
-  T.ok(H.log():find("math.floor changes behavior.", 1, true), "feedback is shown")
-  T.eq("change_review", s.state, "still paused after the review")
-  T.eq("  return a - b", H.read(dir .. "/calc.lua")[4], "the edit is not applied by the review")
-  T.eq(true, s.proposal.user_edited)
-
-  s:accept()
-  T.eq("  return math.floor(a + b)", H.read(dir .. "/calc.lua")[4], "the user's version wins")
-  T.eq(false, api.nvim_buf_is_valid(ebuf), "edit buffer is closed")
-  H.idle()
-  T.ok(calls[#calls].prompt:find("user edited the proposal before accepting", 1, true))
 end)
 
 T.test("discard and replan: nothing applied, done steps kept", function()

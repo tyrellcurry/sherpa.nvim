@@ -23,6 +23,10 @@ function T.test(name, fn)
   for i = #notes, 1, -1 do
     notes[i] = nil
   end
+  -- Headless Neovim keeps an 80x24 layout until the frames are rebuilt.
+  vim.o.columns = 160
+  vim.o.lines = 50
+  vim.cmd("silent tabnew | silent tabonly")
   local ok, err = xpcall(fn, debug.traceback)
   pcall(function()
     local sherpa = require("sherpa")

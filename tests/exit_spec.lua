@@ -1,0 +1,253 @@
+local H = require("helpers")
+local sherpa = require("sherpa")
+local diff = require("sherpa.diff")
+local merge = require("sherpa.merge")
+local api = vim.api
+
+local function keys(k)
+  api.nvim_feedkeys(api.nvim_replace_termcodes(k, true, false, true), "x", false)
+end
+
+local function in_float()
+  return api.nvim_win_get_config(0).relative ~= ""
+end
+
+local ORIGINAL = { "local M = {}", "", "function M.add(a, b)", "  return a - b", "end", "", "return M" }
+
+local CREATE = {
+  type = "change",
+  step = 2,
+  title = "Add util",
+  file = "lib/deep/util.lua",
+  create = true,
+  content = "return {}\n",
+}
+
+--- Walk to the point where both scripted changes are accepted.
+local function two_accepts(steps, opts)
+  local s, calls = H.to_change({ plan = { H.plan }, step = steps or { H.fix, H.doc, { delay = 500, response = { type = "done" } } } }, opts)
+  T.ok(s:accept())
+  H.idle()
+  T.ok(s:accept())
+  return s, calls
+end
+
+T.test("merge: three way merge keeps separate edits and refuses overlapping ones", function()
+  local base = { "a", "b", "c", "d", "e" }
+  T.eq({ "A", "b", "c", "d", "E" }, merge.merge3(base, { "A", "b", "c", "d", "e" }, { "a", "b", "c", "d", "E" }))
+  T.eq({ "a", "x", "b", "c", "e" }, merge.merge3(base, { "a", "x", "b", "c", "d", "e" }, { "a", "b", "c", "e" }))
+  T.eq({ "a", "B", "c", "d", "e" }, merge.merge3(base, { "a", "B", "c", "d", "e" }, { "a", "B", "c", "d", "e" }), "identical change")
+  T.eq(nil, (merge.merge3(base, { "a", "B", "c", "d", "e" }, { "a", "X", "c", "d", "e" })), "same line")
+  T.eq(nil, (merge.merge3(base, { "a", "B", "c", "d", "e" }, { "a", "b", "C", "d", "e" })), "touching lines")
+  T.eq({}, merge.revert({ "x" }, { { before = { "" }, after = { "x" } } }))
+  local steps = { { before = { "a", "b" }, after = { "a", "B" } }, { before = { "a", "B" }, after = { "0", "a", "B" } } }
+  T.eq({ "a", "b" }, merge.revert({ "0", "a", "B" }, steps), "steps are undone newest first")
+end)
+
+T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", function()
+  local dir = H.fixture()
+  vim.g.mapleader = " "
+  vim.cmd.edit("calc.lua")
+  local win = api.nvim_get_current_win()
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } }, { mappings = { prefix = "<leader>a" } })
+  s:accept()
+  H.idle()
+  for _, how in ipairs({ "<Esc>", "c", "q", "<CR>" }) do
+    keys(" ax")
+    T.ok(in_float(), "dialog opened")
+    local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+    T.ok(text:find("Sessions are not saved", 1, true))
+    T.ok(text:find("any work that is not accepted yet", 1, true))
+    T.ok(text:find("The proposal under review is not applied and will be lost", 1, true))
+    T.ok(text:find("Accepted so far: 1 change in 1 file.", 1, true))
+    T.ok(api.nvim_get_current_line():find("Cancel", 1, true), "Cancel is selected first")
+    keys(how)
+    vim.wait(30)
+    T.eq(win, api.nvim_get_current_win(), how .. " closes the dialog")
+    T.eq("change_review", s.state, how .. " changes nothing")
+    T.ok(s.proposal, how)
+    T.ok(#api.nvim_buf_get_extmarks(s.proposal.bufnr, diff.ns, 0, -1, {}) > 0)
+    T.eq("  return a + b", H.read(dir .. "/calc.lua")[4])
+  end
+end)
+
+T.test("exit: Exit stops a running agent, drops the proposal and keeps accepted changes", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local buf = api.nvim_get_current_buf()
+  local s, calls = H.to_change({ plan = { H.plan }, step = { H.fix, { delay = 150, response = H.doc } } })
+  s:accept()
+  T.ok(s.busy, "the agent is preparing the next change")
+  sherpa.exit()
+  T.ok(table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("The agent is running and will be stopped", 1, true))
+  keys("e")
+  T.wait(function()
+    return s.state == "stopped"
+  end, "exit")
+  T.eq(nil, s.busy)
+  vim.wait(250)
+  T.eq(nil, s.proposal, "late agent output is ignored")
+  T.eq(0, #api.nvim_buf_get_extmarks(buf, diff.ns, 0, -1, {}))
+  T.eq("  return a + b", H.read(dir .. "/calc.lua")[4], "the accepted change stays")
+  T.eq(3, #calls)
+  sherpa.start("again")
+  T.eq("working", H.session().state, "a new session can start")
+  H.idle()
+end)
+
+T.test("exit: Exit saves accepted changes but never the user's own unsaved edits", function()
+  local dir = H.fixture()
+  vim.fn.writefile({ "one" }, dir .. "/notes.txt")
+  vim.cmd.edit("notes.txt")
+  local notes = api.nvim_get_current_buf()
+  api.nvim_buf_set_lines(notes, -1, -1, false, { "mine, unsaved" })
+  local touch = { type = "change", step = 2, title = "Notes", file = "notes.txt", edits = { { search = "one\n", replace = "ONE\n" } } }
+  local s = two_accepts({ H.fix, touch, { type = "done" } }, { write_on_accept = false })
+  H.idle()
+  T.eq("  return a - b", H.read(dir .. "/calc.lua")[4], "write_on_accept = false leaves it to the exit")
+  T.ok(s:exit("keep"))
+  T.eq("  return a + b", H.read(dir .. "/calc.lua")[4], "accepted change is saved on exit")
+  T.eq({ "one" }, H.read(dir .. "/notes.txt"), "a buffer with the user's unsaved edits is not written")
+  T.eq({ "ONE", "mine, unsaved" }, api.nvim_buf_get_lines(notes, 0, -1, false))
+  T.eq(true, vim.bo[notes].modified)
+  T.ok(H.log():find("Not written, because these buffers also hold unsaved edits of yours: notes.txt", 1, true))
+end)
+
+T.test("nuke: repeated accepts in one file are all taken back out", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local buf = api.nvim_get_current_buf()
+  local s = two_accepts()
+  T.eq("-- Adds two numbers.", H.read(dir .. "/calc.lua")[3])
+  sherpa.exit()
+  keys("N")
+  T.wait(function()
+    return s.state == "stopped"
+  end, "nuke")
+  T.eq(ORIGINAL, H.read(dir .. "/calc.lua"))
+  T.eq(ORIGINAL, api.nvim_buf_get_lines(buf, 0, -1, false))
+  T.eq(false, vim.bo[buf].modified)
+  T.eq(nil, s.busy, "the agent was stopped")
+  T.ok(H.log():find("2 accepted change(s) in 1 file(s) were taken back out", 1, true))
+end)
+
+T.test("nuke: a file the session created is removed again, with its directories", function()
+  local dir = H.fixture()
+  vim.fn.mkdir(dir .. "/lib")
+  local s = two_accepts({ H.fix, CREATE, { type = "done" } })
+  H.idle()
+  T.eq({ "return {}" }, H.read(dir .. "/lib/deep/util.lua"))
+  T.ok(s:exit("nuke"))
+  T.eq(nil, vim.uv.fs_stat(dir .. "/lib/deep/util.lua"))
+  T.eq(nil, vim.uv.fs_stat(dir .. "/lib/deep"), "a directory the session made is removed")
+  T.ok(vim.uv.fs_stat(dir .. "/lib"), "a directory that was already there stays")
+  T.eq(ORIGINAL, H.read(dir .. "/calc.lua"))
+end)
+
+T.test("nuke: unrelated edits made during the session survive, saved or not", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local buf = api.nvim_get_current_buf()
+  local s = two_accepts()
+  api.nvim_buf_set_lines(buf, -1, -1, false, { "-- saved by the user" })
+  vim.cmd("silent write")
+  api.nvim_buf_set_lines(buf, 0, 1, false, { "local M = {} -- unsaved by the user" })
+  T.ok(s:exit("nuke"))
+  local want = vim.list_slice(ORIGINAL)
+  want[#want + 1] = "-- saved by the user"
+  T.eq(want, H.read(dir .. "/calc.lua"), "disk: session changes gone, the user's saved edit kept")
+  want[1] = "local M = {} -- unsaved by the user"
+  T.eq(want, api.nvim_buf_get_lines(buf, 0, -1, false), "buffer: the unsaved edit is kept as well")
+  T.eq(true, vim.bo[buf].modified)
+end)
+
+T.test("nuke: unsaved work from before the session is kept and the disk is left alone", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local buf = api.nvim_get_current_buf()
+  api.nvim_buf_set_lines(buf, -1, -1, false, { "-- unsaved note" })
+  local before = api.nvim_buf_get_lines(buf, 0, -1, false)
+  local s = two_accepts()
+  T.eq(ORIGINAL, H.read(dir .. "/calc.lua"), "nothing was written while unsaved work was there")
+  T.ok(s:exit("nuke"))
+  T.eq(before, api.nvim_buf_get_lines(buf, 0, -1, false))
+  T.eq(true, vim.bo[buf].modified)
+  T.eq(ORIGINAL, H.read(dir .. "/calc.lua"))
+end)
+
+T.test("nuke: a conflict refuses the whole rollback and changes nothing", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local buf = api.nvim_get_current_buf()
+  local s = two_accepts({ H.fix, CREATE, { type = "done" } })
+  H.idle()
+  -- The user rewrites the very line the session changed.
+  api.nvim_buf_set_lines(buf, 3, 4, false, { "  return a * b" })
+  vim.cmd("silent write")
+  local disk = H.read(dir .. "/calc.lua")
+  sherpa.exit()
+  keys("jj<CR>")
+  vim.wait(50)
+  T.eq("done", s.state, "the session is still there")
+  T.eq(disk, H.read(dir .. "/calc.lua"), "the conflicting file is untouched")
+  T.eq({ "return {}" }, H.read(dir .. "/lib/deep/util.lua"), "and so is every other file: all or nothing")
+  T.ok(H.log():find("Nuke refused", 1, true))
+  T.ok(H.log():find("calc.lua:4: later edits overlap a session change", 1, true))
+  T.ok(T.notes[#T.notes].msg:find("nothing was changed", 1, true))
+
+  -- Once the overlap is gone the same rollback goes through.
+  api.nvim_buf_set_lines(buf, 3, 4, false, { "  return a + b" })
+  vim.cmd("silent write")
+  T.ok(s:exit("nuke"))
+  T.eq(ORIGINAL, H.read(dir .. "/calc.lua"))
+  T.eq(nil, vim.uv.fs_stat(dir .. "/lib/deep/util.lua"))
+end)
+
+T.test("nuke: refuses to delete a created file the user added to, or a file that vanished", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local s = two_accepts({ H.fix, CREATE, { type = "done" } })
+  H.idle()
+  vim.fn.writefile({ "return {}", "-- the user's own line" }, dir .. "/lib/deep/util.lua")
+  T.eq(false, s:exit("nuke"))
+  T.ok(H.log():find("this new file has content that did not come from the session", 1, true), H.log())
+  T.eq("  return a + b", H.read(dir .. "/calc.lua")[4], "nothing was reverted")
+  T.eq(2, #H.read(dir .. "/lib/deep/util.lua"))
+
+  vim.fn.writefile({ "return {}" }, dir .. "/lib/deep/util.lua")
+  vim.fn.delete(dir .. "/calc.lua")
+  T.eq(false, s:exit("nuke"))
+  T.ok(H.log():find("calc.lua: the file is gone from disk", 1, true))
+  T.eq({ "return {}" }, H.read(dir .. "/lib/deep/util.lua"))
+  T.ok(s:exit("keep"), "exiting and keeping the changes is still possible")
+end)
+
+T.test("nuke: leaves edit mode cleanly, and a refusal keeps the hand edits", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local buf = api.nvim_get_current_buf()
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } })
+  s:accept()
+  H.idle()
+  T.ok(s:edit())
+  api.nvim_buf_set_lines(buf, 2, 3, false, { "-- Adds." })
+  -- A conflicting edit elsewhere in the same file, made in edit mode, is part of the
+  -- proposal and not of the file, so the rollback is clean.
+  T.ok(s:exit("nuke"))
+  T.eq(nil, s.editing)
+  T.eq(ORIGINAL, api.nvim_buf_get_lines(buf, 0, -1, false))
+  T.eq(ORIGINAL, H.read(dir .. "/calc.lua"))
+  T.eq(false, vim.bo[buf].modified)
+end)
+
+T.test("exit: command forms and guards", function()
+  H.fixture()
+  vim.cmd("Sherpa exit")
+  T.ok(T.notes[#T.notes].msg:find("no active session", 1, true))
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
+  vim.cmd("Sherpa exit sideways")
+  T.eq("change_review", s.state)
+  vim.cmd("Sherpa exit nuke")
+  T.eq("stopped", s.state)
+  T.ok(vim.tbl_contains(vim.fn.getcompletion("Sherpa e", "cmdline"), "exit"))
+end)
