@@ -501,11 +501,11 @@ local function status_lines(s, width, rows)
   if total == 0 then
     step = " No plan yet"
   elseif s.state == "done" then
-    step = string.format(" All %d steps done", total)
+    step = total == 1 and " The 1 step is done" or string.format(" All %d steps done", total)
   else
     step = string.format(" Step %d of %d", cur, total)
     if not s.plan.accepted then
-      step = string.format(" %d steps planned  (plan not accepted yet)", total)
+      step = string.format(" %d step%s planned  (plan not accepted yet)", total, total == 1 and "" or "s")
     end
   end
   items[#items + 1] = { 3, 3, step }
@@ -557,11 +557,6 @@ local function plan_lines(s, width, bottom, mode)
   local filled = total > 0 and math.floor(inner * cur / total) or 0
   if cur > 0 then
     filled = math.max(filled, 1)
-  end
-  -- The last tick is kept for completion, so the last step does not look finished.
-  local done = M.progress(s)
-  if total > 0 and s.state ~= "done" and done < total then
-    filled = math.min(filled, inner - 1)
   end
   lines[#lines + 1] = " " .. string.rep("|", inner)
   marks[#marks + 1] = { #lines - 1, 1, 1 + filled, "SherpaProgress" }

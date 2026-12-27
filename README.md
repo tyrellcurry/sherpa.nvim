@@ -138,8 +138,9 @@ top down:
 The bar follows the step you are on, not only the steps you finished: on step 3 of
 6 it is half full while that change is still under review. Without a current step
 (no plan yet, or a plan you have not accepted) it shows the completed steps, which
-is an empty bar in a new session. The last tick only lights up when the session is
-done. A revised plan keeps the finished steps and changes the total.
+is an empty bar in a new session. On the last step the bar is full while that
+change is still under review; Status tells review from done. A revised plan keeps
+the finished steps and changes the total.
 
 Focus and scrolling work the way windows always do: `<C-w>l`, your own window
 mappings, the mouse, or `:Sherpa activity`. Inside the log, scroll with any normal

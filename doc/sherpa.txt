@@ -87,8 +87,8 @@ A full height split on the right made of two ordinary windows. From the top:
     Possible Commands   the keys that apply right now
 
 The bar follows the current step: on step 3 of 6 it is half full before that
-change is accepted. With no current step it shows the completed steps, and the
-last tick lights up when the session is done.
+change is accepted, and on the last step it is full. Status tells review from
+done. With no current step it shows the completed steps.
 
 Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 

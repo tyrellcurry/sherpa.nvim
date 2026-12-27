@@ -142,8 +142,12 @@ T.test("progress: no plan, a plan, the current step, a revised plan, done", func
   T.eq({ 1, 2 }, { panel.progress(s) })
   T.eq({ 2, 2 }, { panel.current_step(s) }, "accepting a completed step moves on to the next")
   T.ok(plan_text():find(" Step 2 of 2", 1, true))
-  T.eq({ width - 1, 1 }, bar(), "the last tick waits for completion")
+  T.eq({ width, 0 }, bar(), "the last step fills the bar before it is accepted")
   H.idle()
+  T.eq("change_review", s.state)
+  T.eq({ width, 0 }, bar())
+  T.ok(plan_text():find("waiting for you: review the change", 1, true), "Status still says it is under review")
+  T.eq(nil, plan_text():find("steps done", 1, true))
 
   s:replan("more steps")
   H.idle()
@@ -181,6 +185,38 @@ T.test("progress: step 3 of 6 fills half the bar before it is accepted", functio
   T.ok(plan_text():find(" Step 3 of 6", 1, true))
   T.eq("", panel.plan_lines()[row_of(" Progress") + 2], "a blank row above the step list")
   T.ok(panel.plan_lines()[row_of(" Progress") + 3]:find("1. Step title 1", 1, true))
+end)
+
+T.test("progress: the active last step shows a full bar, 6 of 6 and 1 of 1", function()
+  for _, total in ipairs({ 6, 1 }) do
+    H.fixture()
+    local plan = vim.deepcopy(H.plan)
+    plan.steps = {}
+    for i = 1, total do
+      plan.steps[i] = { title = "Step title " .. i }
+    end
+    local last = vim.deepcopy(H.fix)
+    last.step = total
+    H.script({ plan = { plan }, step = { last, { type = "done" } } })
+    sherpa.start("fix calc")
+    local s = H.idle()
+    local width = api.nvim_win_get_width(panel.plan_win) - 2
+    T.eq({ 0, width }, bar(), "empty while no step has started, of " .. total)
+    s:accept()
+    H.idle()
+    T.eq("change_review", s.state)
+    T.eq({ total, total }, { panel.current_step(s) })
+    T.eq({ width, 0 }, bar(), "full before acceptance on step " .. total .. " of " .. total)
+    T.ok(plan_text():find(string.format(" Step %d of %d", total, total), 1, true))
+    T.ok(plan_text():find("waiting for you: review the change", 1, true), "Status says review, not done")
+    s:accept()
+    H.idle()
+    T.eq("done", s.state)
+    T.eq({ width, 0 }, bar())
+    T.ok(plan_text():find(" ■ done", 1, true), "and done once it is")
+    s:stop()
+    panel.close()
+  end
 end)
 
 T.test("progress: a step that is not complete yet does not count", function()
