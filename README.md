@@ -59,9 +59,9 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
 
 1. Open Neovim in a project (the working directory is the session root).
 2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter.
-3. The Sherpa sidebar opens on the right: a compact plan summary with a progress
-   bar on top, the activity log below it. Your code keeps the left side and your
-   cursor stays where it was.
+3. The Sherpa sidebar opens on the right: the scrollable Sherpa log on the top
+   half, and under it Status, the Progress bar, the plan steps and the commands
+   that apply. Your code keeps the left side and your cursor stays where it was.
 4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
    number, or `c` to type your own answer.
 5. Review the plan, then `<leader>aa` to accept it (or `<leader>ar` to revise it).
@@ -99,7 +99,7 @@ Commands without a default key:
 
 | Command                         | Action                                                    |
 | ------------------------------- | --------------------------------------------------------- |
-| `:Sherpa activity`              | Move into the activity log, or back to the code           |
+| `:Sherpa activity`              | Move into the Sherpa log, or back to the code             |
 | `:Sherpa panel`                 | Show or hide the sidebar                                  |
 | `:Sherpa next`                  | Continue after a pause, or regenerate a stale change      |
 | `:Sherpa decide [n]`            | Answer the pending decision                               |
@@ -123,18 +123,23 @@ completion setup is untouched everywhere else.
 
 ## The sidebar
 
-The sidebar is two ordinary windows in a full height split on the right.
+The sidebar is two ordinary windows in a full height split on the right. From the
+top down:
 
-- **Summary** (top): the session state, a tick bar labeled with completed and total
-  plan steps, the plan around the current step, the change under review, and the
-  keys that apply right now. It stays visible while you scroll the log.
-- **Activity** (bottom): the whole conversation and every tool call, with a header
-  and a thin rule for the plan and for each step.
+- **Sherpa**: the whole conversation and every tool call, with a header and a thin
+  rule for the plan and for each step. It scrolls, and it gets the top half of the
+  sidebar.
+- **Status**: the session state, the step you are on and the goal. It takes about a
+  third of the lower half, so Progress always starts at the same row.
+- **Progress**: a segmented bar that fills up to the current step.
+- The plan steps, after a blank row.
+- **Possible Commands**: the keys that apply right now.
 
-The progress bar only moves when a plan step is actually completed, which means you
-accepted a change that finishes the step. A change under review, a discard or a
-revision does not move it. A revised plan keeps the finished steps and changes the
-total.
+The bar follows the step you are on, not only the steps you finished: on step 3 of
+6 it is half full while that change is still under review. Without a current step
+(no plan yet, or a plan you have not accepted) it shows the completed steps, which
+is an empty bar in a new session. The last tick only lights up when the session is
+done. A revised plan keeps the finished steps and changes the total.
 
 Focus and scrolling work the way windows always do: `<C-w>l`, your own window
 mappings, the mouse, or `:Sherpa activity`. Inside the log, scroll with any normal
@@ -146,9 +151,12 @@ The log follows new output only while its cursor is on the last line. If you
 scrolled back to read something, new output is appended without moving your view
 and the title shows `new below (G)`; go to the end to follow again.
 
-Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The summary and
-the bar adapt to the width, the width is remembered when you hide and show the
-sidebar, and on a short terminal the summary shrinks to the essentials.
+Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The text and the
+bar adapt to the width, and the width is remembered when you hide and show the
+sidebar. The heights follow the terminal: the log keeps half, and your place in the
+log and the focused window stay as they were. When the lower half runs out of rows
+it first lists only the current step, then drops the blank rows and the goal, so
+the state, Progress, the current step and the commands stay visible.
 `panel = { position = "bottom" }` brings back the older layout under the code.
 
 ## How a session works
@@ -165,7 +173,7 @@ sidebar, and on a short terminal the summary shrinks to the essentials.
 - **Explicit pause before applying.** The inline diff is drawn with extmarks. The
   buffer text is identical to what it was until you accept.
 - **Ask.** Questions carry the file, the line or selection, and the change under
-  review. Answers go to the activity log and into the shared conversation, so
+  review. Answers go to the Sherpa log and into the shared conversation, so
   follow-up questions and later changes see them.
 - **Edit mode.** `<leader>ae` puts the proposal into the real buffer, in the window
   and at the cursor position you are already at. There is no split and no scratch

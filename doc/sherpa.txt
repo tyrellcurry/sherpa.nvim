@@ -43,7 +43,7 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa cancel           Kill the running agent turn.
 :Sherpa exit [keep|nuke] End the session, see |sherpa-exit|. Without an
                          argument a dialog asks first.
-:Sherpa activity         Move into the activity log, or back to the code when
+:Sherpa activity         Move into the Sherpa log, or back to the code when
                          you are already in it.
 :Sherpa panel            Show or hide the sidebar.
 :Sherpa next             Continue after a pause, cancel or error, or
@@ -77,19 +77,29 @@ Completion menus and ghost text are switched off inside Sherpa prompts only.
 ==============================================================================
 SIDEBAR                                                      *sherpa-sidebar*
 
-A full height split on the right made of two ordinary windows: a summary on
-top and the activity log below. The summary shows the state, a tick bar with
-completed / total plan steps, the plan around the current step and the keys
-that apply. The bar only moves when an accepted change completes a step.
+A full height split on the right made of two ordinary windows. From the top:
+
+    Sherpa              the scrollable log of the session, half the height
+    Status              the state, the step you are on and the goal, about a
+                        third of the lower half
+    Progress            a segmented bar filled up to the current step
+    (plan steps)        after a blank row
+    Possible Commands   the keys that apply right now
+
+The bar follows the current step: on step 3 of 6 it is half full before that
+change is accepted. With no current step it shows the completed steps, and the
+last tick lights up when the session is done.
 
 Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 
     q       back to the window you came from
-    <CR>    open the file named on this line (activity log)
+    <CR>    open the file named on this line (Sherpa log)
 
 The log follows new output while its cursor is on the last line. When you have
 scrolled back, new output does not move your view and the title shows that
 there is more below. Resize the sidebar like any window; the width is kept.
+The heights follow the terminal and keep your place in the log. On a short
+terminal the lower half lists only the current step and drops its blank rows.
 
 ==============================================================================
 EDIT MODE                                                       *sherpa-edit*
