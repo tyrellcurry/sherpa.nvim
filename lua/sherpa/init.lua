@@ -30,6 +30,22 @@ local function prompt(title, text, fn, allow_empty)
   require("sherpa.input").text({ title = title, allow_empty = allow_empty }, fn)
 end
 
+local function rgb(n)
+  return { math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256 }
+end
+
+--- Mix a little of `fg` into the editor background, so fills follow the colorscheme.
+local function blend(fg, alpha)
+  local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  local bg = normal.bg or (vim.o.background == "light" and 0xffffff or 0x1d2021)
+  local f, b = rgb(fg), rgb(bg)
+  local out = 0
+  for i = 1, 3 do
+    out = out * 256 + math.floor(b[i] + (f[i] - b[i]) * alpha + 0.5)
+  end
+  return out
+end
+
 function M.setup_highlights()
   local links = {
     SherpaAdd = "DiffAdd",
@@ -39,8 +55,13 @@ function M.setup_highlights()
     SherpaHint = "Comment",
     SherpaActivity = "Comment",
     SherpaTitle = "Title",
+    SherpaStep = "Title",
+    SherpaDivider = "WinSeparator",
+    SherpaProgress = "Title",
+    SherpaProgressMuted = "NonText",
     SherpaUser = "Identifier",
     SherpaAgent = "Normal",
+    SherpaAgentName = "Special",
     SherpaOk = "DiagnosticOk",
     SherpaBusy = "DiagnosticInfo",
     SherpaWaiting = "DiagnosticWarn",
@@ -48,24 +69,29 @@ function M.setup_highlights()
   for name, target in pairs(links) do
     vim.api.nvim_set_hl(0, name, { link = target, default = true })
   end
+  -- Edit mode is orange. The fills are that orange mixed into the theme background.
+  local orange = vim.o.background == "light" and 0xaf3a03 or 0xfe8019
+  local dark = vim.o.background == "light" and 0xffffff or 0x1d2021
+  local set = function(name, val)
+    val.default = true
+    vim.api.nvim_set_hl(0, name, val)
+  end
+  set("SherpaEditSign", { fg = orange, bold = true })
+  set("SherpaUserEdit", { bg = blend(orange, 0.16) })
+  set("SherpaEditBadge", { fg = dark, bg = orange, bold = true })
+  set("SherpaEditHint", { fg = orange, bg = blend(orange, 0.16) })
 end
 
 M.default_keys = {
   { "s", "n", "start", "start a session" },
-  { "a", "n", "accept", "accept the plan or change" },
+  { "a", "n", "accept", "accept, continue, or answer the decision" },
   { "q", "n", "ask", "ask about this line" },
   { "q", "x", "ask", "ask about the selection" },
   { "r", "n", "revise", "request a revision" },
-  { "e", "n", "edit", "edit the proposal by hand" },
+  { "e", "n", "edit", "edit the proposal in place, again to finish" },
   { "d", "n", "discard", "discard the proposal" },
-  { "p", "n", "replan", "replan the remaining work" },
-  { "n", "n", "next", "continue after a pause" },
-  { "c", "n", "decide", "answer the pending decision" },
-  { "x", "n", "cancel", "cancel the running agent" },
-  { "f", "n", "goto", "show the proposed change" },
-  { "b", "n", "back", "jump back" },
-  { "o", "n", "follow", "toggle follow mode" },
-  { "t", "n", "panel", "toggle the panel" },
+  { "c", "n", "cancel", "cancel the running agent" },
+  { "x", "n", "exit", "exit the session" },
 }
 
 M.skipped_mappings = {}
@@ -78,7 +104,10 @@ local function setup_mappings()
   end
   for _, k in ipairs(M.default_keys) do
     local lhs, mode, sub = m.prefix .. k[1], k[2], k[3]
-    if vim.fn.maparg(lhs, mode) ~= "" then
+    local existing = vim.fn.maparg(lhs, mode)
+    if existing:find("Sherpa " .. sub, 1, true) then
+      -- Already ours, from an earlier setup() call.
+    elseif existing ~= "" then
       table.insert(M.skipped_mappings, mode .. " " .. lhs)
     elseif mode == "x" then
       -- Typed from visual mode so the command receives the '<,'> range.
@@ -108,9 +137,21 @@ function M.start(goal)
   end)
 end
 
+--- The one key that moves a session forward: accept what is under review,
+--- answer the pending decision, or continue after a pause.
 function M.accept()
   local s = need_session()
-  return s and s:accept()
+  if not s then
+    return
+  end
+  if s.busy then
+    return s:accept()
+  elseif s.state == "decision" then
+    return M.decide()
+  elseif s.state == "held" then
+    return s:next()
+  end
+  return s:accept()
 end
 
 --- Capture the current line or the given line range as question context.
@@ -167,9 +208,39 @@ function M.revise(feedback)
   end)
 end
 
+--- Toggle edit mode for the change under review.
 function M.edit()
   local s = need_session()
   return s and s:edit()
+end
+
+function M.activity()
+  require("sherpa.panel").focus()
+end
+
+--- End the session. Without a choice this asks first, and cancelling does nothing.
+function M.exit(choice)
+  local s = need_session()
+  if not s then
+    return
+  end
+  if choice == "keep" or choice == "nuke" then
+    return s:exit(choice)
+  elseif choice and choice ~= "" then
+    return notify("use :Sherpa exit, :Sherpa exit keep or :Sherpa exit nuke")
+  end
+  local steps, files = require("sherpa.rollback").counts(s)
+  require("sherpa.input").exit({
+    busy = s.busy ~= nil,
+    proposal = s.proposal ~= nil,
+    editing = s.editing ~= nil,
+    steps = steps,
+    files = files,
+  }, function(id)
+    if active() == s then
+      s:exit(id)
+    end
+  end)
 end
 
 function M.discard()
@@ -313,6 +384,10 @@ M.subcommands = {
     M.follow(a.text)
   end,
   panel = M.panel,
+  activity = M.activity,
+  exit = function(a)
+    M.exit(a.text)
+  end,
   status = M.status,
 }
 

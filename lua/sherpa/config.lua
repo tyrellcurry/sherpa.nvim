@@ -35,7 +35,9 @@ M.defaults = {
   follow = true,
   -- Write the buffer after accepting, unless it already had unsaved changes.
   write_on_accept = true,
-  panel = { height = 14, plan_width = 48 },
+  -- "right" is a full height sidebar. "bottom" is the older layout, which uses
+  -- height and plan_width instead of width.
+  panel = { position = "right", width = 56, height = 14, plan_width = 48 },
   context = { max_transcript = 30, max_entry_chars = 2000, max_unsaved_lines = 400, max_selection_lines = 200 },
   -- Set to false to define no mappings. Existing mappings are never replaced.
   mappings = { prefix = "<leader>a" },

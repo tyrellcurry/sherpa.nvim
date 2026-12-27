@@ -10,6 +10,8 @@ local protocol = require("sherpa.protocol")
 local provider = require("sherpa.provider")
 local proposal = require("sherpa.proposal")
 local diff = require("sherpa.diff")
+local edit = require("sherpa.edit")
+local rollback = require("sherpa.rollback")
 local panel = require("sherpa.panel")
 local nav = require("sherpa.nav")
 local util = require("sherpa.util")
@@ -27,6 +29,9 @@ function S.new(goal)
   self.plan = nil
   self.decisions = {}
   self.accepted = {}
+  -- Per file record of what accepting changed, for :Sherpa exit nuke.
+  self.changes = {}
+  self.change_order = {}
   self.transcript = {}
   self.proposal = nil
   self.pending_decision = nil
@@ -155,6 +160,7 @@ function S:on_response(kind, obj, extra, b)
     end
     self.state = "done"
     self.resume = nil
+    self:log("step", "Done")
     self:log("ok", "Done: " .. (obj.summary or "all steps are complete"))
   elseif t == "answer" then
     self:say("agent", obj.text)
@@ -182,8 +188,12 @@ function S:set_plan(obj, keep_done)
   self.plan = { summary = type(obj.summary) == "string" and obj.summary or "", steps = steps, accepted = false }
   self.state = "plan_review"
   self.resume = nil
+  self:log("step", keep_done and "Plan (revised)" or "Plan")
   self:log("agent", "Plan proposed: " .. self.plan.summary)
-  self:log("system", "Review the plan on the left, then accept it or ask for a revision.")
+  for i, st in ipairs(steps) do
+    self:log("system", string.format("%d. %s%s", i, st.title, st.status == "done" and " (done)" or ""))
+  end
+  self:log("system", "Review the plan, then accept it or ask for a revision.")
 end
 
 function S:set_change(kind, obj, extra, b)
@@ -209,7 +219,9 @@ function S:set_change(kind, obj, extra, b)
   self:watch_proposal()
   diff.render(p)
   local line = proposal.first_line(p)
-  self:log("agent", string.format("Proposed change for step %d: %s\n%s", p.step, p.title, p.explanation))
+  local total = self.plan and #self.plan.steps or 0
+  self:log("step", string.format("Step %d/%d  %s%s", p.step, math.max(total, p.step), p.title, kind == "revise" and "  (revised)" or ""))
+  self:log("agent", string.format("Proposed change for step %d: %s", p.step, p.title) .. (p.explanation ~= "" and ("\n" .. p.explanation) or ""))
   self:log("system", string.format("%s:%d is waiting for your review. Nothing has been applied.", p.rel, line), {
     file = p.file,
     line = line,
@@ -235,14 +247,14 @@ end
 --- Hide the preview while the buffer differs from what the proposal was built on.
 function S:check_stale()
   local p = self.proposal
-  if not p then
-    return
+  if not p or self.editing then
+    return -- in edit mode the buffer holds the proposal on purpose
   end
   local stale = proposal.is_stale(p)
   if stale and not p.stale then
     p.stale = true
     diff.clear(p)
-    self:log("warn", p.rel .. " changed, so the proposal is stale and cannot be applied. Undo your edit to restore it, or discard and continue to regenerate.")
+    self:log("warn", p.rel .. " changed, so the proposal is stale and cannot be applied. Undo your edit to restore it, or use :Sherpa next to regenerate it.")
   elseif not stale and p.stale then
     p.stale = false
     diff.render(p)
@@ -251,17 +263,11 @@ function S:check_stale()
   self:refresh()
 end
 
-function S:close_edit()
-  local e = self.edit_buf
-  self.edit_buf = nil
-  if e and vim.api.nvim_buf_is_valid(e) then
-    pcall(vim.api.nvim_buf_delete, e, { force = true })
-  end
-end
-
 function S:drop_proposal()
   pcall(vim.api.nvim_del_augroup_by_name, AUGROUP)
-  self:close_edit()
+  if self.editing then
+    edit.leave(self) -- puts the original buffer text back
+  end
   local p = self.proposal
   if p then
     diff.clear(p)
@@ -297,14 +303,19 @@ function S:accept()
   end
 
   local p = self.proposal
+  if self.editing then
+    return self:warn("you are editing this proposal; finish editing first (:Sherpa edit), then accept")
+  end
   self:check_stale()
   if p.stale then
-    return self:warn("the proposal is stale; undo your edits in " .. p.rel .. " or discard and continue")
+    return self:warn("the proposal is stale; undo your edits in " .. p.rel .. " or use :Sherpa next to regenerate it")
   end
-  local ok, note = proposal.apply(p)
+  local rec = rollback.before(self, p)
+  local ok, note, written = proposal.apply(p)
   if not ok then
     return self:warn("not applied: " .. note)
   end
+  rollback.after(self, p, rec, written)
   table.insert(self.accepted, { step = p.step, title = p.title, rel = p.rel, user_edited = p.user_edited })
   local steps = self.plan and self.plan.steps or {}
   for i = 1, p.step - 1 do
@@ -315,7 +326,6 @@ function S:accept()
   end
   self.proposal = nil
   pcall(vim.api.nvim_del_augroup_by_name, AUGROUP)
-  self:close_edit()
   diff.clear(p)
   self:log("ok", string.format("Accepted and applied: %s (%s)", p.title, p.rel))
   if note then
@@ -346,6 +356,9 @@ function S:revise(feedback)
     self:log("user", "Revise the plan: " .. feedback)
     return self:request("plan", { feedback = feedback })
   elseif self.state == "change_review" then
+    if self.editing then
+      return self:warn("you are editing this proposal; finish editing first (:Sherpa edit)")
+    end
     self:say("user", string.format("Requested a revision of '%s': %s", self.proposal.title, feedback))
     self:log("user", "Revise: " .. feedback)
     return self:request("revise", { feedback = feedback })
@@ -353,53 +366,62 @@ function S:revise(feedback)
   return self:warn("there is nothing to revise right now")
 end
 
---- Open the proposed text in a scratch buffer. :write submits it for review.
+--- Toggle edit mode. Entering puts the proposal into the real buffer, in the window
+--- and at the position the user is already at. Leaving restores the buffer and
+--- hands the edited text to the agent for a review. Applying still takes an accept.
 function S:edit()
+  if self.editing then
+    return self:finish_edit({ review = true })
+  end
   if self.state ~= "change_review" or not self.proposal then
     return self:warn("there is no proposal to edit")
   end
-  local p = self.proposal
-  if self.edit_buf and vim.api.nvim_buf_is_valid(self.edit_buf) then
-    local w = vim.fn.bufwinid(self.edit_buf)
-    if w ~= -1 then
-      vim.api.nvim_set_current_win(w)
-      return true
-    end
-    self:close_edit()
+  if self.busy and self.busy.kind ~= "ask" and self.busy.kind ~= "review" then
+    return self:warn("the agent is busy (" .. self.busy.kind .. "); cancel it first to edit")
   end
-  local buf = vim.api.nvim_create_buf(false, true)
-  self.edit_buf = buf
-  vim.b[buf].sherpa = true
-  vim.api.nvim_buf_set_name(buf, "sherpa://proposal/" .. p.rel)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, p.new_lines)
-  vim.bo[buf].buftype = "acwrite"
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].filetype = vim.bo[p.bufnr].filetype
-  vim.bo[buf].modified = false
-  vim.api.nvim_create_autocmd("BufWriteCmd", {
-    buffer = buf,
-    callback = function()
-      self:submit_edit(buf)
-    end,
-  })
-  local win = vim.api.nvim_open_win(buf, true, { split = "right", win = nav.editor_win(p.bufnr) })
-  vim.wo[win].winbar = "%#SherpaTitle# Sherpa proposal (full proposed file): edit, then :w to submit for review %*"
-  self:log("system", "Editing the proposal for " .. p.rel .. ". Write the buffer (:w) to submit your version.")
+  local p = self.proposal
+  self:check_stale()
+  if p.stale then
+    return self:warn("the proposal is stale; undo your edits in " .. p.rel .. " or use :Sherpa next to regenerate it")
+  end
+  diff.clear(p)
+  local ok, err = edit.enter(self)
+  if not ok then
+    diff.render(p)
+    return self:warn("cannot edit: " .. err)
+  end
+  self:log("system", "Editing the proposal for " .. p.rel .. " in place. Nothing is saved or applied; toggle edit again to finish.")
+  self:refresh()
   return true
 end
 
-function S:submit_edit(buf, lines)
+--- Leave edit mode. opts.review asks the agent to review the edited text.
+function S:finish_edit(opts)
+  local p = self.proposal
+  local lines = edit.leave(self)
+  if not p or not lines then
+    self:refresh()
+    return false
+  end
+  if util.lines_equal(lines, p.base_lines) then
+    diff.render(p)
+    self:log("system", "Your version is the same as the current file, so the proposal was left as it was.")
+    self:refresh()
+    return true
+  end
+  return self:submit_edit(lines, opts.review)
+end
+
+--- Make `lines` the proposed text and, unless review is false, have it reviewed.
+function S:submit_edit(lines, review)
   local p = self.proposal
   if not p then
     return false
   end
-  lines = lines or vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  if buf and vim.api.nvim_buf_is_valid(buf) then
-    vim.bo[buf].modified = false
-  end
   if util.lines_equal(lines, p.new_lines) then
+    diff.render(p)
     self:log("system", "No changes to the proposal.")
+    self:refresh()
     return true
   end
   local before = p.new_lines
@@ -410,6 +432,10 @@ function S:submit_edit(buf, lines)
   end
   self:say("user", "Manually edited the proposal '" .. p.title .. "'.")
   self:log("user", "Edited the proposal by hand. It is still not applied.")
+  if review == false then
+    self:refresh()
+    return true
+  end
   if self.busy and self.busy.kind == "review" then
     self:cancel(true)
   end
@@ -529,6 +555,62 @@ function S:stop()
   self.state = "stopped"
   self:log("system", "Session stopped.")
   self:refresh()
+end
+
+--- End the session. "keep" leaves every accepted change in place and saves it.
+--- "nuke" also takes the accepted changes back out, or refuses and changes nothing.
+--- @return boolean ended
+function S:exit(mode)
+  if self.state == "stopped" then
+    return self:warn("this session was stopped")
+  end
+  if mode == "nuke" then
+    -- Hand edits go back into the proposal first, so a refusal loses nothing.
+    if self.editing then
+      self:finish_edit({ review = false })
+    end
+    local actions, conflicts = rollback.preflight(self)
+    if #conflicts > 0 then
+      self:log("error", "Nuke refused. Nothing was changed and the session is still running.\n" .. table.concat(conflicts, "\n"))
+      self:log("system", "Resolve these by hand, or exit and keep the accepted changes.")
+      vim.notify(
+        "Sherpa: nuke refused, nothing was changed.\n" .. table.concat(conflicts, "\n"),
+        vim.log.levels.ERROR
+      )
+      self:refresh()
+      return false
+    end
+    self:cancel(true)
+    self:drop_proposal()
+    local steps, files = rollback.counts(self)
+    local problems = rollback.apply(actions)
+    self.changes, self.change_order = {}, {}
+    self.pending_decision = nil
+    self.state = "stopped"
+    if #problems > 0 then
+      self:log("error", "Some files could not be restored:\n" .. table.concat(problems, "\n"))
+      vim.notify("Sherpa: some files could not be restored:\n" .. table.concat(problems, "\n"), vim.log.levels.ERROR)
+    end
+    self:log("system", string.format("Session nuked: %d accepted change(s) in %d file(s) were taken back out.", steps, files))
+    self:refresh()
+    return true
+  end
+
+  self:cancel(true)
+  self:drop_proposal()
+  local saved, left = rollback.save(self)
+  self.pending_decision = nil
+  self.state = "stopped"
+  if #saved > 0 then
+    self:log("system", "Saved: " .. table.concat(saved, ", "))
+  end
+  if #left > 0 then
+    self:log("warn", "Not written, because these buffers also hold unsaved edits of yours: " .. table.concat(left, ", "))
+  end
+  local steps = rollback.counts(self)
+  self:log("system", string.format("Session ended. %d accepted change(s) were kept.", steps))
+  self:refresh()
+  return true
 end
 
 return S

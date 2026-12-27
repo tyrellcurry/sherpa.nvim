@@ -27,6 +27,30 @@ local function open_float(lines, opts)
   return buf, win
 end
 
+--- Prompts take prose, not code: no completion menu and no ghost text in them.
+--- Only this buffer is affected; completion elsewhere is left as configured.
+local function no_completion(buf)
+  local b = vim.b[buf]
+  b.completion = false -- blink.cmp
+  b.minicompletion_disable = true
+  b.copilot_enabled = false
+  b.copilot_suggestion_hidden = true
+  b.codeium_enabled = false
+  vim.bo[buf].omnifunc = ""
+  vim.bo[buf].completefunc = ""
+  vim.bo[buf].complete = ""
+  local function cmp_off()
+    if package.loaded["cmp"] and vim.api.nvim_buf_is_valid(buf) then
+      pcall(vim.api.nvim_buf_call, buf, function()
+        require("cmp").setup.buffer({ enabled = false })
+      end)
+    end
+  end
+  cmp_off()
+  -- nvim-cmp is often loaded by the first InsertEnter, after this ran.
+  vim.api.nvim_create_autocmd("InsertEnter", { buffer = buf, once = true, callback = vim.schedule_wrap(cmp_off) })
+end
+
 local function closer(win)
   return function()
     vim.cmd.stopinsert()
@@ -43,6 +67,8 @@ function M.text(opts, on_submit)
     height = 4,
     footer = "<CR> send  <C-j> newline  <Esc> cancel",
   })
+  no_completion(buf)
+  vim.bo[buf].filetype = "sherpa_prompt"
   local close = closer(win)
   local function submit()
     local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
@@ -119,6 +145,95 @@ function M.choose(opts, on_choice)
   end)
   map("q", close)
   map("<Esc>", close)
+  return buf, win
+end
+
+--- Exit dialog. Cancel is selected first and is also what <Esc> does.
+--- info: { busy, proposal, editing, steps, files }
+function M.exit(info, on_choice)
+  local n = info.steps
+  local changes = n == 0 and "nothing was accepted yet"
+    or string.format("%d change%s in %d file%s", n, n == 1 and "" or "s", info.files, info.files == 1 and "" or "s")
+  local lines = {
+    "",
+    " Sessions are not saved. Exiting loses the plan progress, the",
+    " conversation, and any work that is not accepted yet.",
+    "",
+  }
+  if info.busy then
+    lines[#lines + 1] = " ! The agent is running and will be stopped."
+  end
+  if info.editing then
+    lines[#lines + 1] = " ! Your hand edits to the proposal are not accepted and will be lost."
+  elseif info.proposal then
+    lines[#lines + 1] = " ! The proposal under review is not applied and will be lost."
+  end
+  lines[#lines + 1] = " Accepted so far: " .. changes .. "."
+  lines[#lines + 1] = ""
+  local rows = {}
+  local function option(id, text)
+    lines[#lines + 1] = text
+    rows[#lines] = id
+  end
+  option("cancel", "   Cancel   keep the session running")
+  option("keep", "   Exit     end the session, accepted changes stay and are saved")
+  option("nuke", "   Nuke     end the session and take the accepted changes back out")
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = " Nuke only removes what this session applied. Your other edits stay,"
+  lines[#lines + 1] = " and it refuses to run if the two cannot be separated safely."
+
+  local buf, win = open_float(lines, {
+    title = "Exit this Sherpa session?",
+    width = 72,
+    height = #lines + 1,
+    footer = "j/k move  <CR> choose  e exit  N nuke  <Esc> cancel",
+  })
+  local ns = vim.api.nvim_create_namespace("sherpa_input")
+  local first
+  for row, id in pairs(rows) do
+    if id == "cancel" then
+      first = row
+    elseif id == "nuke" then
+      vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { line_hl_group = "ErrorMsg" })
+    end
+  end
+  for i, l in ipairs(lines) do
+    if l:sub(1, 2) == " !" then
+      vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { line_hl_group = "WarningMsg" })
+    end
+  end
+  vim.bo[buf].modifiable = false
+  vim.wo[win].cursorline = true
+  vim.api.nvim_win_set_cursor(win, { first, 3 })
+  local close = closer(win)
+  local function pick(id)
+    close()
+    if id ~= "cancel" then
+      vim.schedule(function()
+        on_choice(id)
+      end)
+    end
+  end
+  local map = function(lhs, rhs)
+    vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true })
+  end
+  map("<CR>", function()
+    local id = rows[vim.api.nvim_win_get_cursor(win)[1]]
+    if id then
+      pick(id)
+    end
+  end)
+  map("e", function()
+    pick("keep")
+  end)
+  map("N", function()
+    pick("nuke")
+  end)
+  for _, lhs in ipairs({ "c", "q", "<Esc>" }) do
+    map(lhs, close)
+  end
+  -- Leaving the dialog any other way is a cancel as well.
+  vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
   return buf, win
 end
 

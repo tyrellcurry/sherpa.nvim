@@ -94,6 +94,8 @@ function M.build(session, obj)
     bufnr = bufnr,
     base_lines = base,
     new_lines = util.to_lines(new_text),
+    -- What the agent proposed, kept so hand edits can be told apart from it.
+    agent_lines = util.to_lines(new_text),
     is_new = not stat,
     step = step or #steps,
     step_complete = obj.step_complete ~= false,
@@ -124,8 +126,63 @@ function M.is_stale(p)
   return not util.lines_equal(vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false), p.base_lines)
 end
 
---- Apply an accepted proposal to its buffer. The only place Sherpa writes.
---- @return boolean ok, string|nil err
+--- Line `l` of the old text, as a line of the new text.
+local function map_line(hunks, l)
+  local delta = 0
+  for _, h in ipairs(hunks) do
+    local sa, ca, sb, cb = unpack(h)
+    if ca == 0 then
+      if sa < l then
+        delta = delta + cb
+      end
+    elseif sa + ca - 1 < l then
+      delta = delta + cb - ca
+    elseif sa <= l then
+      return math.max(1, cb == 0 and sb or (sb + math.min(l - sa, cb - 1)))
+    end
+  end
+  return l + delta
+end
+
+--- Turn the buffer text `from` into `to`, touching only the lines that differ.
+--- Every window showing the buffer keeps its cursor and its viewport.
+function M.replace(bufnr, from, to)
+  local a, b = util.to_text(from), util.to_text(to)
+  if a == b then
+    return
+  end
+  local hunks = util.diff(a, b, { result_type = "indices" }) or {}
+  local views = {}
+  for _, w in ipairs(vim.fn.win_findbuf(bufnr)) do
+    views[w] = vim.api.nvim_win_call(w, vim.fn.winsaveview)
+  end
+  if a == "" or b == "" then
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, b == "" and {} or to)
+  else
+    for i = #hunks, 1, -1 do
+      local sa, ca, sb, cb = unpack(hunks[i])
+      local repl = cb > 0 and vim.list_slice(to, sb, sb + cb - 1) or {}
+      if ca == 0 then
+        vim.api.nvim_buf_set_lines(bufnr, sa, sa, false, repl)
+      else
+        vim.api.nvim_buf_set_lines(bufnr, sa - 1, sa - 1 + ca, false, repl)
+      end
+    end
+  end
+  for w, view in pairs(views) do
+    if vim.api.nvim_win_is_valid(w) then
+      view.lnum = map_line(hunks, view.lnum)
+      view.topline = map_line(hunks, view.topline)
+      vim.api.nvim_win_call(w, function()
+        vim.fn.winrestview(view)
+      end)
+    end
+  end
+end
+
+--- Apply an accepted proposal to its buffer. Together with a session rollback this
+--- is the only place Sherpa changes a file for good.
+--- @return boolean ok, string|nil note, boolean|nil written
 function M.apply(p)
   if not vim.api.nvim_buf_is_valid(p.bufnr) or not vim.api.nvim_buf_is_loaded(p.bufnr) then
     return false, "the target buffer is gone; discard and continue to regenerate"
@@ -139,23 +196,7 @@ function M.apply(p)
   end
 
   local had_unsaved = vim.bo[p.bufnr].modified
-  local hunks = M.hunks(p)
-  if util.to_text(p.base_lines) == "" then
-    vim.api.nvim_buf_set_lines(p.bufnr, 0, -1, false, p.new_lines)
-  else
-    for i = #hunks, 1, -1 do
-      local sa, ca, sb, cb = unpack(hunks[i])
-      local repl = vim.list_slice(p.new_lines, sb, sb + cb - 1)
-      if cb == 0 then
-        repl = {}
-      end
-      if ca == 0 then
-        vim.api.nvim_buf_set_lines(p.bufnr, sa, sa, false, repl)
-      else
-        vim.api.nvim_buf_set_lines(p.bufnr, sa - 1, sa - 1 + ca, false, repl)
-      end
-    end
-  end
+  M.replace(p.bufnr, p.base_lines, p.new_lines)
 
   if config.options.write_on_accept and not had_unsaved then
     local ok, werr = pcall(function()
@@ -165,11 +206,11 @@ function M.apply(p)
       end)
     end)
     if not ok then
-      return true, "applied to the buffer but writing failed: " .. tostring(werr)
+      return true, "applied to the buffer but writing failed: " .. tostring(werr), false
     end
-    return true
+    return true, nil, true
   end
-  return true, had_unsaved and "applied to the buffer; not written because it had unsaved changes" or nil
+  return true, had_unsaved and "applied to the buffer; not written because it had unsaved changes" or nil, false
 end
 
 return M
