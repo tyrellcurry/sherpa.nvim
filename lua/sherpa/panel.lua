@@ -1,6 +1,6 @@
---- Sherpa sidebar: a compact plan summary with a progress bar on top and the
---- activity log below it. By default it is a full height split on the right, so the
---- code keeps the left side. It is opened and updated without taking focus, and it
+--- Sherpa sidebar: the scrollable Sherpa log on the top half, and under it Status,
+--- the Progress bar, the plan steps and the commands that apply. By default it is a
+--- full height split on the right, so the code keeps the left side. It is opened and updated without taking focus, and it
 --- is made of ordinary windows: move into it, scroll it and resize it like any other.
 local config = require("sherpa.config")
 local nav = require("sherpa.nav")
@@ -96,11 +96,27 @@ end
 
 local function set_winbars()
   if valid_win(M.plan_win) then
-    vim.wo[M.plan_win].winbar = "%#SherpaTitle# Sherpa %*"
+    vim.wo[M.plan_win].winbar = "%#SherpaTitle# Status %*"
   end
   if valid_win(M.log_win) then
-    vim.wo[M.log_win].winbar = "%#SherpaTitle# Activity %*"
+    vim.wo[M.log_win].winbar = "%#SherpaTitle# Sherpa %*"
       .. (M.unseen and "%#SherpaWaiting# ↓ new below (G) %*" or "")
+  end
+end
+
+--- Remember where the log is scrolled to. A resize squeezes the window before the
+--- heights are put back, so the place to return to has to be known from before.
+local function remember()
+  if valid_win(M.log_win) then
+    M.view = vim.api.nvim_win_call(M.log_win, vim.fn.winsaveview)
+  end
+end
+
+local function restore()
+  if M.view and valid_win(M.log_win) then
+    vim.api.nvim_win_call(M.log_win, function()
+      vim.fn.winrestview(M.view)
+    end)
   end
 end
 
@@ -127,7 +143,8 @@ function M.open()
     vim.wo[M.log_win].winfixheight = true
   else
     M.log_win = vim.api.nvim_open_win(M.log_buf, false, { split = "right", win = -1, width = sidebar_width() })
-    M.plan_win = vim.api.nvim_open_win(M.plan_buf, false, { split = "above", win = M.log_win, height = 5 })
+    local room = vim.api.nvim_win_get_height(M.log_win) - 1 -- the row between the two
+    M.plan_win = vim.api.nvim_open_win(M.plan_buf, false, { split = "below", win = M.log_win, height = math.max(2, room - math.floor(room / 2)) })
     -- Fixed so other splits do not squeeze it. Resize it like any window.
     vim.wo[M.log_win].winfixwidth = true
     vim.wo[M.plan_win].winfixwidth = true
@@ -145,9 +162,25 @@ function M.open()
         if not is_bottom() then
           M.width = vim.api.nvim_win_get_width(M.log_win)
         end
+        local follow = M.at_tail()
         if M.last then
           M.render(M.last)
         end
+        if follow then
+          M.to_tail()
+        else
+          restore()
+        end
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("WinScrolled", {
+    group = group,
+    callback = function()
+      -- Only a scroll by the reader counts, not the shift a resize causes.
+      local e = M.log_win and vim.v.event[tostring(M.log_win)]
+      if e and e.height == 0 and e.width == 0 and not M.rendering then
+        remember()
       end
     end,
   })
@@ -156,6 +189,7 @@ function M.open()
     group = group,
     buffer = M.log_buf,
     callback = function()
+      remember()
       if M.unseen and M.at_tail() then
         M.unseen = false
         set_winbars()
@@ -177,7 +211,7 @@ function M.close()
       pcall(vim.api.nvim_win_close, w, true)
     end
   end
-  M.plan_win, M.log_win = nil, nil
+  M.plan_win, M.log_win, M.view = nil, nil, nil
 end
 
 function M.toggle()
@@ -188,7 +222,7 @@ function M.toggle()
   end
 end
 
---- Move into the activity log, or back to the code when already there.
+--- Move into the Sherpa log, or back to the code when already there.
 function M.focus()
   if M.is_open() and vim.api.nvim_get_current_win() == M.log_win then
     return M.leave()
@@ -242,6 +276,7 @@ end
 function M.to_tail()
   if valid_win(M.log_win) then
     pcall(vim.api.nvim_win_set_cursor, M.log_win, { vim.api.nvim_buf_line_count(M.log_buf), 0 })
+    remember()
   end
   if M.unseen then
     M.unseen = false
@@ -249,7 +284,7 @@ function M.to_tail()
   end
 end
 
---- Append an entry to the activity log. The view only moves when it was already at
+--- Append an entry to the Sherpa log. The view only moves when it was already at
 --- the end: a reader who scrolled back keeps their place.
 function M.log(kind, text, meta)
   ensure_bufs()
@@ -311,7 +346,7 @@ function M.plan_lines()
   return vim.api.nvim_buf_get_lines(M.plan_buf, 0, -1, false)
 end
 
--- Plan summary -----------------------------------------------------------------
+-- Status, Progress and commands ------------------------------------------------
 
 local STATE_TEXT = {
   working = "working",
@@ -374,6 +409,37 @@ local function trunc(text, width)
   return vim.fn.strcharpart(text, 0, math.max(1, width - 1)) .. "…"
 end
 
+--- Word wrap `text` into at most `rows` lines of `width` columns. What does not fit
+--- is cut with an ellipsis.
+local function wrap(text, width, rows)
+  local out, line = {}, ""
+  if rows < 1 then
+    return out
+  end
+  for word in text:gmatch("%S+") do
+    local joined = line == "" and word or (line .. " " .. word)
+    if line ~= "" and vim.fn.strdisplaywidth(joined) > width then
+      out[#out + 1] = line
+      line = word
+    else
+      line = joined
+    end
+  end
+  if line ~= "" then
+    out[#out + 1] = line
+  end
+  if #out > rows then
+    out[rows] = out[rows] .. " …"
+    for i = #out, rows + 1, -1 do
+      out[i] = nil
+    end
+  end
+  for i, l in ipairs(out) do
+    out[i] = trunc(l, width)
+  end
+  return out
+end
+
 --- Completed and total plan steps. Only an accepted, completed step counts.
 function M.progress(s)
   local done, total = 0, 0
@@ -388,11 +454,90 @@ function M.progress(s)
   return done, total
 end
 
---- Build the summary. `compact` drops everything but the essentials, for when the
---- sidebar is too short to give the summary all the rows it would like.
-local function build(s, width, bottom, compact)
+--- The step the session is on, and the total. This is what the bar shows: step 3 of
+--- 6 is half way, before that step is accepted. Without a current step (no plan, or
+--- a plan that is not accepted yet) it is the number of completed steps.
+function M.current_step(s)
+  local done, total = M.progress(s)
+  if total == 0 then
+    return 0, 0
+  end
+  if s.state == "done" then
+    return total, total
+  end
+  for i, st in ipairs(s.plan.steps) do
+    if st.status == "active" then
+      return i, total
+    end
+  end
+  if not s.plan.accepted then
+    return done, total
+  end
+  for i, st in ipairs(s.plan.steps) do
+    if st.status ~= "done" then
+      return i, total
+    end
+  end
+  return total, total
+end
+
+--- The Status section, as at most `rows` { text, highlight } lines. When rows are
+--- short the state goes last, the goal first.
+local function status_lines(s, width, rows)
+  local items = {} -- { priority, order, text, highlight }
+  if s.editing then
+    items[#items + 1] = { 1, 1, " ✎ EDIT MODE: editing the proposal in place", "SherpaEditHint" }
+  elseif s.busy then
+    local secs = math.floor((vim.uv.now() - s.busy.started) / 1000)
+    items[#items + 1] = { 1, 1, string.format(" ● %s (%ds)", BUSY_TEXT[s.busy.kind] or s.busy.kind, secs), "SherpaBusy" }
+  else
+    items[#items + 1] = { 1, 1, " ■ " .. (STATE_TEXT[s.state] or s.state), s.state == "done" and "SherpaOk" or "SherpaWaiting" }
+  end
+  if s.proposal and s.proposal.stale then
+    items[#items + 1] = { 2, 2, " ! stale: " .. s.proposal.rel, "WarningMsg" }
+  end
+  local cur, total = M.current_step(s)
+  local step
+  if total == 0 then
+    step = " No plan yet"
+  elseif s.state == "done" then
+    step = string.format(" All %d steps done", total)
+  else
+    step = string.format(" Step %d of %d", cur, total)
+    if not s.plan.accepted then
+      step = string.format(" %d steps planned  (plan not accepted yet)", total)
+    end
+  end
+  items[#items + 1] = { 3, 3, step }
+  if not s.follow then
+    items[#items + 1] = { 4, 5, " Follow: off (explore)", "SherpaHint" }
+  end
+  table.sort(items, function(a, b)
+    return a[1] < b[1]
+  end)
+  for i = #items, rows + 1, -1 do
+    items[i] = nil
+  end
+  for i, l in ipairs(wrap(s.goal:gsub("\n", " "), math.max(4, width - 2), math.min(4, rows - #items))) do
+    items[#items + 1] = { 5, 4 + i / 10, " " .. l, "SherpaHint" }
+  end
+  table.sort(items, function(a, b)
+    return a[2] < b[2]
+  end)
+  local out = {}
+  for i, it in ipairs(items) do
+    out[i] = { trunc(it[3], width), it[4] }
+  end
+  return out
+end
+
+--- Everything under Status: the Progress bar, the plan steps and the commands.
+--- `mode` is "full", "current" (only the current step) or "compact" (that, and no
+--- blank rows), for when the sidebar is short.
+local function plan_lines(s, width, bottom, mode)
   local inner = math.max(4, width - 2)
   local lines, hl, marks = {}, {}, {}
+  local compact = mode == "compact"
   local function add(text, group)
     lines[#lines + 1] = bottom and text or trunc(text, width)
     if group then
@@ -405,38 +550,17 @@ local function build(s, width, bottom, compact)
     end
   end
 
-  if s.editing then
-    add(" ✎ EDIT MODE: editing the proposal in place", "SherpaEditHint")
-  elseif s.busy then
-    local secs = math.floor((vim.uv.now() - s.busy.started) / 1000)
-    add(string.format(" ● %s (%ds)", BUSY_TEXT[s.busy.kind] or s.busy.kind, secs), "SherpaBusy")
-  else
-    add(" ■ " .. (STATE_TEXT[s.state] or s.state), s.state == "done" and "SherpaOk" or "SherpaWaiting")
-  end
-  if not compact then
-    add(" " .. s.goal:gsub("\n", " "), "SherpaHint")
-  end
   gap()
-
-  -- Progress: one thin tick per column, lit in step with completed plan steps.
-  local done, total = M.progress(s)
-  local label
-  if total == 0 then
-    label = " Plan ~ not established yet"
-  else
-    label = string.format(" Plan ~ %d / %d steps", done, total)
-    if s.state == "done" then
-      label = label .. "  done"
-    elseif not s.plan.accepted then
-      label = label .. "  (not accepted yet)"
-    end
-  end
-  add(label, "SherpaTitle")
-  local filled = total > 0 and math.floor(inner * done / total) or 0
-  if total > 0 and done > 0 then
+  -- One thin tick per column, lit up to the current step.
+  add(" Progress", "SherpaTitle")
+  local cur, total = M.current_step(s)
+  local filled = total > 0 and math.floor(inner * cur / total) or 0
+  if cur > 0 then
     filled = math.max(filled, 1)
   end
-  if total > 0 and done < total then
+  -- The last tick is kept for completion, so the last step does not look finished.
+  local done = M.progress(s)
+  if total > 0 and s.state ~= "done" and done < total then
     filled = math.min(filled, inner - 1)
   end
   lines[#lines + 1] = " " .. string.rep("|", inner)
@@ -445,22 +569,23 @@ local function build(s, width, bottom, compact)
 
   if total > 0 then
     local steps = s.plan.steps
-    local cur = total
+    local at = total
     for i, st in ipairs(steps) do
       if st.status ~= "done" then
-        cur = i
+        at = i
         break
       end
     end
     -- Short plans are listed whole; long ones show the steps around the current one.
     local from, to = 1, total
-    if compact then
-      from, to = cur, cur
+    if mode ~= "full" then
+      from, to = at, at
     elseif total > 6 and not bottom then
-      from = math.max(1, math.min(cur - 1, total - 3))
+      from = math.max(1, math.min(at - 1, total - 3))
       to = math.min(total, from + 3)
     end
-    if from > 1 and not compact then
+    gap()
+    if from > 1 and mode == "full" then
       add(string.format("   … %d earlier", from - 1), "SherpaHint")
     end
     for i = from, to do
@@ -470,17 +595,9 @@ local function build(s, width, bottom, compact)
         st.status == "done" and "SherpaOk" or (st.status == "active" and "SherpaBusy" or nil)
       )
     end
-    if to < total and not compact then
+    if to < total and mode == "full" then
       add(string.format("   … %d more", total - to), "SherpaHint")
     end
-  end
-  if s.proposal then
-    gap()
-    if not compact then
-      add(" Change under review", "SherpaTitle")
-      add(" " .. s.proposal.title)
-    end
-    add(" " .. s.proposal.rel .. (s.proposal.stale and "  STALE" or ""), s.proposal.stale and "WarningMsg" or "SherpaHint")
   end
   if bottom and #s.decisions > 0 then
     add("")
@@ -490,14 +607,12 @@ local function build(s, width, bottom, compact)
       add("   → " .. d.answer:gsub("\n", " "), "SherpaOk")
     end
   end
-  if not s.follow then
-    add(" Follow: off (explore)", "SherpaHint")
-  end
 
-  -- Hints flow to the width, so a narrow sidebar gets more, shorter lines.
+  -- Commands flow to the width, so a narrow sidebar gets more, shorter lines.
   local hs = hints(s)
   if #hs > 0 then
     gap()
+    add(" Possible Commands", "SherpaTitle")
     local line = ""
     for _, h in ipairs(hs) do
       if line ~= "" and vim.fn.strdisplaywidth(line .. "  " .. h) > inner then
@@ -512,21 +627,71 @@ local function build(s, width, bottom, compact)
   return lines, hl, marks
 end
 
+--- Lay out the lower window. With `rows` content rows to fill, Status gets up to
+--- `budget` of them and is padded to that, so Progress keeps its place; when the
+--- rest does not fit, first the step list and then the blank rows give way. Without
+--- `rows` everything is listed at its natural size.
+local function build(s, width, bottom, rows, budget)
+  local status, lines, hl, marks
+  if not rows then
+    status = status_lines(s, width, math.huge)
+    lines, hl, marks = plan_lines(s, width, bottom, "full")
+  else
+    for _, mode in ipairs({ "full", "current", "compact" }) do
+      lines, hl, marks = plan_lines(s, width, bottom, mode)
+      local room = rows - #lines
+      if room >= (mode == "full" and 2 or 1) or mode == "compact" then
+        local n = math.max(1, math.min(budget, room))
+        status = status_lines(s, width, n)
+        for _ = #status + 1, n do
+          status[#status + 1] = { "" }
+        end
+        break
+      end
+    end
+  end
+  local out, out_hl = {}, {}
+  for i, l in ipairs(status) do
+    out[i] = l[1]
+    out_hl[i] = l[2]
+  end
+  local off = #status
+  for i, l in ipairs(lines) do
+    out[off + i] = l
+    out_hl[off + i] = hl[i]
+  end
+  for _, m in ipairs(marks) do
+    m[1] = m[1] + off
+  end
+  return out, out_hl, marks
+end
+
+--- Split the sidebar rows: the Sherpa log gets half, the lower window the rest. On a
+--- terminal too short for that the lower window keeps its essentials and the log at
+--- least a few rows.
+local function heights(s, width, room)
+  local lower = room - math.floor(room / 2)
+  local need = #plan_lines(s, width, false, "compact") + 2 -- one Status line and the title
+  lower = math.max(lower, math.min(need, room - 3))
+  return math.max(2, lower)
+end
+
 function M.render(s)
   ensure_bufs()
   M.last = s
   local bottom = is_bottom()
   local open = M.is_open()
+  local stacked = open and not bottom
   local width = valid_win(M.plan_win) and vim.api.nvim_win_get_width(M.plan_win)
     or (bottom and config.options.panel.plan_width or sidebar_width())
-  local lines, hl, marks = build(s, width, bottom, false)
-  -- The summary takes the rows it needs, up to half the sidebar, and leaves the rest
-  -- to the activity log.
-  local room = open and (vim.api.nvim_win_get_height(M.plan_win) + vim.api.nvim_win_get_height(M.log_win)) or 0
-  local cap = math.max(3, math.floor(room / 2))
-  if open and not bottom and #lines + 1 > cap then
-    lines, hl, marks = build(s, width, bottom, true)
-    cap = math.max(cap, room - 3) -- the essentials may take more than half
+  local want, lines, hl, marks
+  if stacked then
+    want = heights(s, width, vim.api.nvim_win_get_height(M.plan_win) + vim.api.nvim_win_get_height(M.log_win))
+    -- Status, with its title, is a third of the lower window: a sixth of the sidebar.
+    -- One of its rows is the blank one above Progress.
+    lines, hl, marks = build(s, width, bottom, want - 1, math.max(1, math.floor(want / 3 + 0.5) - 2))
+  else
+    lines, hl, marks = build(s, width, bottom)
   end
 
   local buf = M.plan_buf
@@ -543,18 +708,23 @@ function M.render(s)
     end
   end
 
-  if open and not bottom then
-    local want = math.max(2, math.min(#lines + 1, cap)) -- one row is the winbar
-    if vim.api.nvim_win_get_height(M.plan_win) ~= want then
-      M.rendering = true
-      local follow = M.at_tail()
-      pcall(vim.api.nvim_win_set_height, M.plan_win, want)
-      pcall(vim.api.nvim_win_set_cursor, M.plan_win, { 1, 0 })
-      if follow then
-        M.to_tail()
-      end
-      M.rendering = false
+  if stacked and vim.api.nvim_win_get_height(M.plan_win) ~= want then
+    M.rendering = true
+    -- The log changes height with it: a reader who scrolled back keeps their place.
+    local follow = M.at_tail()
+    local view = vim.api.nvim_win_call(M.log_win, vim.fn.winsaveview)
+    pcall(vim.api.nvim_win_set_height, M.plan_win, want)
+    if follow then
+      M.to_tail()
+    else
+      vim.api.nvim_win_call(M.log_win, function()
+        vim.fn.winrestview(view)
+      end)
     end
+    M.rendering = false
+  end
+  if stacked and vim.api.nvim_get_current_win() ~= M.plan_win then
+    pcall(vim.api.nvim_win_set_cursor, M.plan_win, { 1, 0 })
   end
 
   if s.busy then
