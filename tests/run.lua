@@ -1,0 +1,76 @@
+-- Minimal test runner: nvim --headless -u NONE -i NONE -l tests/run.lua [filter]
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+vim.opt.rtp:prepend(root)
+vim.cmd("runtime plugin/sherpa.lua")
+vim.o.swapfile = false
+vim.o.columns = 160
+vim.o.lines = 50
+package.path = root .. "/tests/?.lua;" .. package.path
+
+local filter = arg and arg[1]
+local passed, failed = 0, {}
+local notes = {}
+vim.notify = function(msg, level)
+  notes[#notes + 1] = { msg = msg, level = level }
+end
+
+_G.T = { root = root, notes = notes }
+
+function T.test(name, fn)
+  if filter and not name:find(filter, 1, true) then
+    return
+  end
+  for i = #notes, 1, -1 do
+    notes[i] = nil
+  end
+  local ok, err = xpcall(fn, debug.traceback)
+  pcall(function()
+    local sherpa = require("sherpa")
+    if sherpa.session then
+      sherpa.session:stop()
+      sherpa.session = nil
+    end
+    require("sherpa.panel").close()
+    vim.cmd("silent! %bwipeout!")
+    vim.cmd("silent! only")
+  end)
+  if ok then
+    passed = passed + 1
+    io.stdout:write("ok   " .. name .. "\n")
+  else
+    failed[#failed + 1] = name
+    io.stdout:write("FAIL " .. name .. "\n" .. tostring(err) .. "\n")
+  end
+end
+
+function T.eq(expected, actual, msg)
+  if not vim.deep_equal(expected, actual) then
+    error(
+      string.format("%s\nexpected: %s\nactual:   %s", msg or "values differ", vim.inspect(expected), vim.inspect(actual)),
+      2
+    )
+  end
+end
+
+function T.ok(v, msg)
+  if not v then
+    error(msg or "expected a truthy value", 2)
+  end
+end
+
+function T.wait(cond, msg, timeout)
+  local ok = vim.wait(timeout or 3000, cond, 5)
+  if not ok then
+    error("timed out waiting for: " .. (msg or "condition"), 2)
+  end
+end
+
+for _, spec in ipairs(vim.fn.sort(vim.fn.glob(root .. "/tests/*_spec.lua", false, true))) do
+  dofile(spec)
+end
+
+io.stdout:write(string.format("\n%d passed, %d failed\n", passed, #failed))
+if #failed > 0 then
+  os.exit(1)
+end
+os.exit(0)

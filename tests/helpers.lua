@@ -1,0 +1,112 @@
+local H = {}
+
+local CALC = { "local M = {}", "", "function M.add(a, b)", "  return a - b", "end", "", "return M" }
+
+--- Fresh fixture directory with calc.lua, made the working directory.
+function H.fixture()
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  vim.fn.writefile(CALC, dir .. "/calc.lua")
+  vim.cmd.cd(dir)
+  return vim.uv.fs_realpath(dir)
+end
+
+function H.read(path)
+  return vim.fn.readfile(path)
+end
+
+H.plan = {
+  type = "plan",
+  summary = "Fix add and document it.",
+  steps = { { title = "Fix add", detail = "use +" }, { title = "Document add", detail = "comment" } },
+}
+
+H.fix = {
+  type = "change",
+  step = 1,
+  step_complete = true,
+  title = "Fix add",
+  explanation = "add subtracted",
+  file = "calc.lua",
+  edits = { { search = "  return a - b\n", replace = "  return a + b\n" } },
+}
+
+H.doc = {
+  type = "change",
+  step = 2,
+  step_complete = true,
+  title = "Document add",
+  explanation = "comment",
+  file = "calc.lua",
+  edits = { { search = "function M.add(a, b)\n", replace = "-- Adds two numbers.\nfunction M.add(a, b)\n" } },
+}
+
+--- Configure the fake provider. `responses` maps request kind to a list consumed in
+--- order (the last entry repeats) or to a function(request). Returns the call record.
+function H.script(responses, opts)
+  local calls = {}
+  local idx = {}
+  require("sherpa").setup(vim.tbl_deep_extend("force", {
+    provider = "fake",
+    mappings = false,
+    providers = {
+      fake = {
+        format = "fake",
+        script = function(req)
+          calls[#calls + 1] = { kind = req.kind, prompt = req.prompt, extra = req.extra }
+          local r = responses[req.kind]
+          if type(r) == "function" then
+            return r(req)
+          end
+          if not r then
+            return { error = "no scripted response for " .. req.kind }
+          end
+          idx[req.kind] = math.min((idx[req.kind] or 0) + 1, #r)
+          local step = r[idx[req.kind]]
+          if step.type then
+            return { response = step }
+          end
+          return step
+        end,
+      },
+    },
+  }, opts or {}))
+  return calls
+end
+
+function H.session()
+  return require("sherpa").session
+end
+
+function H.idle()
+  T.wait(function()
+    local s = H.session()
+    return s and not s.busy
+  end, "agent to finish")
+  return H.session()
+end
+
+--- Start a session and walk to the first change under review.
+function H.to_change(responses, opts)
+  local calls = H.script(responses, opts)
+  require("sherpa").start("fix calc")
+  local s = H.idle()
+  T.eq("plan_review", s.state)
+  s:accept()
+  H.idle()
+  return s, calls
+end
+
+--- Wait for the nth agent call to have started and finished.
+function H.call(calls, n)
+  T.wait(function()
+    return #calls >= n
+  end, "agent call " .. n)
+  return H.idle()
+end
+
+function H.log()
+  return table.concat(require("sherpa.panel").log_lines(), "\n")
+end
+
+return H
