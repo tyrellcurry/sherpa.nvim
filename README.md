@@ -6,8 +6,9 @@ Sherpa drives a local agent CLI (Claude Code or Codex) in read-only mode. The ag
 plans, asks you before meaningful engineering choices, and proposes exactly one
 logical change at a time as an inline diff. Nothing touches your buffers or your
 disk until you explicitly accept. You can ask questions about any line or selection,
-request a revision, edit the proposal yourself and get it reviewed, discard it, or
-replan, and the agent keeps the whole conversation and every decision in view.
+request a revision, edit the proposal yourself in place and get it reviewed, discard
+it, or replan, and the agent keeps the whole conversation and every decision in
+view. When you are done, exit and keep what you accepted, or take it all back out.
 
 This is Prototype 1. It lives on the `prototype` branch.
 
@@ -58,9 +59,10 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
 
 1. Open Neovim in a project (the working directory is the session root).
 2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter.
-3. The bottom panel opens: plan and state on the left, live agent activity and the
-   conversation on the right. Your cursor stays where it was.
-4. If the agent needs a decision it pauses. `<leader>ac` opens the options: press a
+3. The Sherpa sidebar opens on the right: a compact plan summary with a progress
+   bar on top, the activity log below it. Your code keeps the left side and your
+   cursor stays where it was.
+4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
    number, or `c` to type your own answer.
 5. Review the plan, then `<leader>aa` to accept it (or `<leader>ar` to revise it).
 6. The first change appears as an inline diff: removed lines are highlighted, added
@@ -69,40 +71,85 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
    - `<leader>aa` accept: apply this change, then the agent prepares the next one
    - `<leader>aq` ask: about the current line, or about a visual selection
    - `<leader>ar` revise: describe what should be different
-   - `<leader>ae` edit: change the proposal yourself, `:w` to submit it for review
-   - `<leader>ad` discard, then `<leader>an` to regenerate or `<leader>ap` to replan
-8. Repeat until the panel says `done`.
+   - `<leader>ae` edit: change the proposal yourself, right in the file. Press
+     `<leader>ae` again to finish and get a review, then accept as usual
+   - `<leader>ad` discard, then `<leader>aa` to regenerate
+8. Repeat until the sidebar says `done`.
+9. `<leader>ax` ends the session. It asks first: Cancel, Exit and keep what you
+   accepted, or Nuke the session and take the accepted changes back out.
 
 ## Commands and mappings
 
-Every action is a `:Sherpa` subcommand. `setup()` also maps them under a prefix
-(default `<leader>a`). Keys that are already mapped are left alone and listed by
-`:checkhealth sherpa`.
+Every action is a `:Sherpa` subcommand. `setup()` maps the ones you use all the
+time under a prefix (default `<leader>a`) and nothing else. Keys that are already
+mapped are left alone and listed by `:checkhealth sherpa`.
 
-| Key          | Command                 | Action                                                        |
-| ------------ | ----------------------- | ------------------------------------------------------------- |
-| `<leader>as` | `:Sherpa start [goal]`  | Start a session                                               |
-| `<leader>aa` | `:Sherpa accept`        | Accept the plan, or apply the change under review             |
-| `<leader>aq` | `:Sherpa ask [text]`    | Ask about the current line, or the selection in visual mode   |
-| `<leader>ar` | `:Sherpa revise [text]` | Request a revision of the plan or the change                  |
-| `<leader>ae` | `:Sherpa edit`          | Edit the proposal by hand, `:w` submits it for an AI review   |
-| `<leader>ad` | `:Sherpa discard`       | Drop the proposal or the plan, nothing is applied             |
-| `<leader>ap` | `:Sherpa replan [why]`  | Replan the remaining work, finished steps are kept            |
-| `<leader>an` | `:Sherpa next`          | Continue after a pause, a cancel, an error or a stale change  |
-| `<leader>ac` | `:Sherpa decide [n]`    | Answer the pending decision                                   |
-| `<leader>ax` | `:Sherpa cancel`        | Kill the running agent turn                                   |
-| `<leader>af` | `:Sherpa goto`          | Jump to the change under review                               |
-| `<leader>ab` | `:Sherpa back`          | Jump back to where you were                                   |
-| `<leader>ao` | `:Sherpa follow [on\|off]` | Toggle follow mode                                         |
-| `<leader>at` | `:Sherpa panel`         | Toggle the panel                                              |
-|              | `:Sherpa stop`          | End the session                                               |
-|              | `:Sherpa status`        | Print the session state                                       |
+| Key          | Command                 | Action                                                         |
+| ------------ | ----------------------- | -------------------------------------------------------------- |
+| `<leader>as` | `:Sherpa start [goal]`  | Start a session                                                |
+| `<leader>aa` | `:Sherpa accept`        | Move forward: accept the plan or the change, answer a pending decision, or continue after a pause |
+| `<leader>aq` | `:Sherpa ask [text]`    | Ask about the current line, or the selection in visual mode    |
+| `<leader>ar` | `:Sherpa revise [text]` | Request a revision of the plan or the change                   |
+| `<leader>ae` | `:Sherpa edit`          | Toggle edit mode: edit the proposal in place, again to finish  |
+| `<leader>ad` | `:Sherpa discard`       | Drop the proposal or the plan, nothing is applied              |
+| `<leader>ac` | `:Sherpa cancel`        | Kill the running agent turn                                    |
+| `<leader>ax` | `:Sherpa exit`          | End the session, after a dialog (Cancel, Exit, Nuke)           |
+
+Commands without a default key:
+
+| Command                         | Action                                                    |
+| ------------------------------- | --------------------------------------------------------- |
+| `:Sherpa activity`              | Move into the activity log, or back to the code           |
+| `:Sherpa panel`                 | Show or hide the sidebar                                  |
+| `:Sherpa next`                  | Continue after a pause, or regenerate a stale change      |
+| `:Sherpa decide [n]`            | Answer the pending decision                               |
+| `:Sherpa replan [why]`          | Replan the remaining work, finished steps are kept        |
+| `:Sherpa goto`                  | Jump to the change under review                           |
+| `:Sherpa back`                  | Jump back to where you were                               |
+| `:Sherpa follow [on\|off]`      | Toggle follow mode                                        |
+| `:Sherpa exit keep`             | End the session without the dialog, keep accepted changes |
+| `:Sherpa exit nuke`             | End the session without the dialog, revert accepted changes |
+| `:Sherpa stop`                  | End the session at once, accepted changes stay as they are |
+| `:Sherpa status`                | Print the session state                                   |
 
 `:Sherpa ask` accepts a range, so `:'<,'>Sherpa ask why is this here?` works too.
+Map any of these yourself if you want a key for it, for example
+`vim.keymap.set("n", "<leader>al", "<Cmd>Sherpa activity<CR>")`.
 
-In the activity panel, `<CR>` on a line that names a file opens that file in the
-editor window and `q` hides the panel. In prompts, `<CR>` sends, `<C-j>` inserts a
-newline, and `<Esc>` in normal mode cancels.
+In prompts, `<CR>` sends, `<C-j>` inserts a newline, and `<Esc>` in normal mode
+cancels. Completion menus and ghost text are switched off inside Sherpa prompts
+(blink.cmp, nvim-cmp, mini.completion, Copilot and built-in completion); your
+completion setup is untouched everywhere else.
+
+## The sidebar
+
+The sidebar is two ordinary windows in a full height split on the right.
+
+- **Summary** (top): the session state, a tick bar labeled with completed and total
+  plan steps, the plan around the current step, the change under review, and the
+  keys that apply right now. It stays visible while you scroll the log.
+- **Activity** (bottom): the whole conversation and every tool call, with a header
+  and a thin rule for the plan and for each step.
+
+The progress bar only moves when a plan step is actually completed, which means you
+accepted a change that finishes the step. A change under review, a discard or a
+revision does not move it. A revised plan keeps the finished steps and changes the
+total.
+
+Focus and scrolling work the way windows always do: `<C-w>l`, your own window
+mappings, the mouse, or `:Sherpa activity`. Inside the log, scroll with any normal
+motion; long replies wrap. `q`, or `:Sherpa activity` again, takes you back to
+where you came from. `<CR>` on a line that names a file opens that file on the code
+side.
+
+The log follows new output only while its cursor is on the last line. If you
+scrolled back to read something, new output is appended without moving your view
+and the title shows `new below (G)`; go to the end to follow again.
+
+Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The summary and
+the bar adapt to the width, the width is remembered when you hide and show the
+sidebar, and on a short terminal the summary shrinks to the essentials.
+`panel = { position = "bottom" }` brings back the older layout under the code.
 
 ## How a session works
 
@@ -118,12 +165,19 @@ newline, and `<Esc>` in normal mode cancels.
 - **Explicit pause before applying.** The inline diff is drawn with extmarks. The
   buffer text is identical to what it was until you accept.
 - **Ask.** Questions carry the file, the line or selection, and the change under
-  review. Answers go to the activity panel and into the shared conversation, so
+  review. Answers go to the activity log and into the shared conversation, so
   follow-up questions and later changes see them.
-- **Manual edit.** `:Sherpa edit` opens the full proposed file in a scratch buffer.
-  Edit it with all of Vim, then `:w`. The preview updates to your version and the
-  agent reviews it. The review is feedback only: you can accept your version,
-  keep editing, ask for a revision, or discard.
+- **Edit mode.** `<leader>ae` puts the proposal into the real buffer, in the window
+  and at the cursor position you are already at. There is no split and no scratch
+  copy: syntax, LSP and all your mappings work as usual. An `EDIT` badge with the
+  way out stays in the top right corner of the window. Lines that differ from the
+  file get an orange `+` in the gutter, and lines you changed yourself get a subtle
+  orange fill, updated as you type. Press `<leader>ae` again to finish: the buffer
+  goes back to what it was, the preview shows your version, and the agent reviews
+  it. The review is feedback only. Applying it still takes `<leader>aa`.
+- **Exit.** `<leader>ax` opens a dialog that says what would be lost. Cancel is
+  selected first and is what `<Esc>` does. Exit ends the session and keeps every
+  accepted change. Nuke ends it and takes the accepted changes back out.
 - **Follow and explore.** With follow mode on, a new change is shown in your editor
   window only if you have not moved since you asked for it. If you moved, switched
   windows, or are not in normal mode, nothing moves and you get a notification;
@@ -135,7 +189,8 @@ newline, and `<Esc>` in normal mode cancels.
 - The agent CLI is started read-only. The default `claude` command only enables
   the `Read`, `Grep` and `Glob` tools, and the default `codex` command uses the
   `read-only` sandbox. Sherpa never passes a flag that grants write access.
-- The only code path that modifies a buffer or writes a file is accepting a change.
+- A file is only changed for good by accepting a change, or by Nuke taking accepted
+  changes back out.
 - A change is rejected before you see it if its path resolves outside the working
   directory (including through `..` or symlinks) or if its search text does not
   match the current buffer exactly once. The agent gets one automatic chance to
@@ -150,6 +205,39 @@ newline, and `<Esc>` in normal mode cancels.
   after accepting (`write_on_accept = false` turns that off).
 - Accepting is a single undo step.
 - Cancelling kills the agent process, and output that arrives late is ignored.
+  Exiting does the same before anything else.
+
+### Edit mode
+
+Edit mode temporarily holds unaccepted text in a real buffer, so it is fenced in:
+
+- Writing the buffer is refused while edit mode lasts (`:w`, `:wa`, autosave), so
+  the proposal cannot reach the disk early.
+- The original text is restored exactly when edit mode ends, however it ends:
+  finishing, discarding, replanning, stopping, exiting, or quitting Neovim. That
+  includes text that was unsaved before, the modified flag and the undo history,
+  so undo cannot bring unaccepted text back afterwards.
+- Your edits are kept in the proposal, not in the file.
+
+### Exit and Nuke
+
+- Exit keeps accepted changes. Buffers that only hold accepted changes are saved.
+  A buffer that also holds unsaved edits of yours is never written for you; the
+  log names it.
+- Nuke only uses the snapshots Sherpa took at each accept (the buffer text before
+  and after). It never runs `git reset`, `git checkout` or any other git command,
+  and it does not restore whole files from an old copy.
+- Each accepted change is taken out with a three way merge against the current
+  text, newest first, so repeated accepts in one file are all undone and edits you
+  made elsewhere in the file stay, saved or unsaved, from before the session or
+  during it.
+- A file the session created is deleted only if nothing else was added to it, and
+  directories it created are removed only if they are empty.
+- Everything is checked first. If any file cannot be separated cleanly (you edited
+  a line a session change also touches or sits next to, a file is gone, the
+  file on disk and its buffer disagree) the whole Nuke is refused, nothing at
+  all is changed, the reasons are listed, and the session keeps running. Fix them
+  by hand, or use Exit.
 
 ## Configuration
 
@@ -161,7 +249,11 @@ require("sherpa").setup({
   timeout_ms = 300000,            -- per agent turn
   follow = true,                  -- show new changes if you have not moved
   write_on_accept = true,         -- write after accept unless the buffer had unsaved changes
-  panel = { height = 14, plan_width = 48 },
+  panel = {
+    position = "right",           -- "right" sidebar, or "bottom"
+    width = 56,                   -- sidebar width, at most half the screen
+    height = 14, plan_width = 48, -- only used by position = "bottom"
+  },
   mappings = { prefix = "<leader>a" },   -- false disables all mappings
 })
 ```
@@ -202,7 +294,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 41 tests, isolated Neovim, no network, no agent
+make test                       # 70 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
 make smoke-codex                # real codex CLI on a temporary fixture (uses tokens)
@@ -219,7 +311,17 @@ The test run ignores your Neovim config and uses temporary XDG directories.
   turns take a few seconds to start and long sessions cost more tokens. The
   conversation sent to the agent is capped at the 30 most recent entries.
 - Added lines in the preview are virtual text: no syntax highlighting, and long
-  lines are cut at the window edge instead of wrapping.
+  lines are cut at the window edge instead of wrapping. Edit mode shows the same
+  text as real, highlighted lines.
+- Nuke is deliberately conservative. An edit of yours that touches or sits directly
+  next to a line a session change wrote counts as a conflict and blocks it.
+- Nuke does not go through the undo history. Afterwards, undo in a restored buffer
+  can step back into the reverted text.
+- Buffers that are not plain UTF-8 text (a BOM, another encoding) may be reported
+  as changed on disk, which makes Nuke refuse.
+- Edit mode works on one buffer at a time, like the change it edits. If the buffer
+  is wiped while editing, the hand edits are lost; the file on disk is not touched.
+- The `EDIT` badge covers the end of the first visible line of the window.
 - Read-only operation is enforced by the agent CLI flags, not by Sherpa itself.
   A custom provider command that grants write tools is not detected.
 - The session root is the working directory at the time the session starts.

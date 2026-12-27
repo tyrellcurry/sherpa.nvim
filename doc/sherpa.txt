@@ -16,7 +16,11 @@ SETUP                                                          *sherpa-setup*
       timeout_ms = 300000,
       follow = true,
       write_on_accept = true,
-      panel = { height = 14, plan_width = 48 },
+      panel = {
+        position = "right",         -- "right" sidebar, or "bottom"
+        width = 56,                 -- sidebar width, at most half the screen
+        height = 14, plan_width = 48,  -- only for position = "bottom"
+      },
       mappings = { prefix = "<leader>a" },  -- false disables mappings
     })
 <
@@ -28,25 +32,29 @@ COMMANDS                                                    *sherpa-commands*
 
                                                                     *:Sherpa*
 :Sherpa start [goal]     Start a session in the current working directory.
-:Sherpa accept           Accept the plan, or apply the change under review.
+:Sherpa accept           Move forward: accept the plan or apply the change
+                         under review, open the pending decision, or continue
+                         after a pause.
 :[range]Sherpa ask [q]   Ask a question. The current line, or the range, is
                          sent as context together with the change under review.
 :Sherpa revise [text]    Ask the agent to revise the plan or the change.
-:Sherpa edit             Open the proposed file text in a scratch buffer.
-                         Writing that buffer submits your version: the preview
-                         is updated and the agent reviews it. You stay in
-                         control of whether it is applied.
+:Sherpa edit             Toggle edit mode, see |sherpa-edit|.
 :Sherpa discard          Drop the change or the plan. Nothing is applied.
-:Sherpa replan [reason]  Plan the remaining work again. Done steps are kept.
-:Sherpa next             Continue after a pause, cancel, error or stale change.
+:Sherpa cancel           Kill the running agent turn.
+:Sherpa exit [keep|nuke] End the session, see |sherpa-exit|. Without an
+                         argument a dialog asks first.
+:Sherpa activity         Move into the activity log, or back to the code when
+                         you are already in it.
+:Sherpa panel            Show or hide the sidebar.
+:Sherpa next             Continue after a pause, cancel or error, or
+                         regenerate a stale change.
 :Sherpa decide [answer]  Answer the pending decision with an option number or
                          free text. Without an argument a prompt opens.
-:Sherpa cancel           Kill the running agent turn.
-:Sherpa stop             End the session and clear the preview.
+:Sherpa replan [reason]  Plan the remaining work again. Done steps are kept.
 :Sherpa goto             Jump to the change under review.
 :Sherpa back             Jump back to the view before the last jump.
 :Sherpa follow [on|off]  Set or toggle follow mode.
-:Sherpa panel            Toggle the bottom panel.
+:Sherpa stop             End the session at once. Accepted changes stay.
 :Sherpa status           Print the session state.
 
 ==============================================================================
@@ -54,24 +62,70 @@ MAPPINGS                                                    *sherpa-mappings*
 
 With the default prefix `<leader>a`:
 
-    <leader>as  start        <leader>ap  replan
-    <leader>aa  accept       <leader>an  next
-    <leader>aq  ask (n, x)   <leader>ac  decide
-    <leader>ar  revise       <leader>ax  cancel
-    <leader>ae  edit         <leader>af  goto
-    <leader>ad  discard      <leader>ab  back
-    <leader>ao  follow       <leader>at  panel
+    <leader>as  start        <leader>ae  edit (toggle)
+    <leader>aa  accept       <leader>ad  discard
+    <leader>aq  ask (n, x)   <leader>ac  cancel the agent
+    <leader>ar  revise       <leader>ax  exit
 
-Keys that are already mapped when setup() runs are not replaced. They are
-listed by `:checkhealth sherpa`.
+Nothing else is mapped. The other commands have no default key; map them
+yourself if you want one. Keys that are already mapped when setup() runs are
+not replaced. They are listed by `:checkhealth sherpa`.
 
-Panel: <CR> on an activity line that names a file opens it, q hides the panel.
 Prompts: <CR> sends, <C-j> inserts a newline, <Esc> in normal mode cancels.
+Completion menus and ghost text are switched off inside Sherpa prompts only.
+
+==============================================================================
+SIDEBAR                                                      *sherpa-sidebar*
+
+A full height split on the right made of two ordinary windows: a summary on
+top and the activity log below. The summary shows the state, a tick bar with
+completed / total plan steps, the plan around the current step and the keys
+that apply. The bar only moves when an accepted change completes a step.
+
+Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
+
+    q       back to the window you came from
+    <CR>    open the file named on this line (activity log)
+
+The log follows new output while its cursor is on the last line. When you have
+scrolled back, new output does not move your view and the title shows that
+there is more below. Resize the sidebar like any window; the width is kept.
+
+==============================================================================
+EDIT MODE                                                       *sherpa-edit*
+
+`:Sherpa edit` puts the proposal into the real buffer, in the window and at the
+position you are at, so you edit it with everything the buffer normally has.
+An EDIT badge stays in the top right corner. An orange `+` in the gutter marks
+lines that differ from the file, an orange fill marks lines you changed.
+
+`:Sherpa edit` again finishes: the buffer is restored, the preview shows your
+version and the agent reviews it. Accepting is still a separate step.
+
+While edit mode lasts, writing the buffer is refused. When it ends, in any
+way, the original text, its unsaved state and its undo history are put back.
+
+==============================================================================
+EXIT                                                            *sherpa-exit*
+
+`:Sherpa exit` opens a dialog. Sessions are not saved, so the dialog says what
+is lost: plan progress, the conversation, and work that is not accepted.
+
+    Cancel   the default, also <Esc>, q and c. Nothing happens.
+    Exit     e. End the session. Accepted changes stay and are saved, except
+             in buffers that also hold unsaved edits of yours.
+    Nuke     N. End the session and take the accepted changes back out.
+
+The agent is stopped first in both cases. Nuke works from the snapshots taken
+at each accept and never from git. Edits that are not from the session are
+kept. If they cannot be separated from a session change, or a file is gone,
+Nuke is refused as a whole and nothing is changed.
 
 ==============================================================================
 SAFETY                                                        *sherpa-safety*
 
-- The agent runs read-only. Only accepting a change modifies a buffer or file.
+- The agent runs read-only. Only accepting a change, or Nuke reverting one,
+  changes a file for good.
 - Paths outside the working directory are rejected.
 - A change whose buffer text changed after it was generated is stale and is
   never applied. Undo your edit, or use `:Sherpa next` to regenerate it.
@@ -81,8 +135,13 @@ SAFETY                                                        *sherpa-safety*
 ==============================================================================
 HIGHLIGHTS                                                *sherpa-highlights*
 
+Links to your colorscheme, all overridable:
 SherpaAdd, SherpaDelete, SherpaAddSign, SherpaDeleteSign, SherpaHint,
-SherpaActivity, SherpaTitle, SherpaUser, SherpaAgent, SherpaOk, SherpaBusy,
-SherpaWaiting. All are default links and can be overridden.
+SherpaActivity, SherpaTitle, SherpaStep, SherpaDivider, SherpaProgress,
+SherpaProgressMuted, SherpaUser, SherpaAgent, SherpaAgentName, SherpaOk,
+SherpaBusy, SherpaWaiting.
+
+Edit mode colors, orange mixed into the Normal background:
+SherpaEditSign, SherpaUserEdit, SherpaEditBadge, SherpaEditHint.
 
  vim:tw=78:ts=8:ft=help:norl:
