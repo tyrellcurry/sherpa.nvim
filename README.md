@@ -36,11 +36,24 @@ This is Prototype 1. It lives on the `prototype` branch.
 
 ## Requirements
 
-- Neovim 0.10 or newer (developed and tested on 0.12.5). No plugin dependencies.
-- One agent CLI on your `PATH`, already logged in:
-  - `claude` (Claude Code), the default
-  - `codex` (Codex CLI)
-- Or no agent at all: the built-in `fake` provider runs a canned demo session.
+**Neovim 0.10 or newer** is all that Sherpa itself needs. It uses nothing but the runtime
+that comes with Neovim: no other plugin, no plugin manager, no `git`, no compiler. The test
+suite passes on 0.10.0, 0.10.4, 0.11.7, 0.12.5 and 0.13.0 (macOS, arm64).
+
+**An agent CLI** is needed for real work, one of these, on your `PATH` and already logged in.
+It is the only program that Sherpa ever starts, and the only thing that uses the network:
+
+- `claude` (Claude Code), the default
+- `codex` (Codex CLI), with `provider = "codex"`
+- or your own command, see [Providers](#providers)
+
+Without one, `provider = "fake"` runs a canned demo session inside Neovim. It needs no CLI, no
+account and no network.
+
+**Optional**, and never required: a plugin manager, `termguicolors` (there are colors for
+256-color terminals too), a notification plugin (without one, messages are kept to one row
+of the command line and Comms has the full text), and the completion plugins that Sherpa
+switches off in its own prompts if you have them.
 
 ## Install
 
@@ -68,12 +81,28 @@ To try it without spending tokens, use `opts = { provider = "fake" }`.
 
 ### Without a plugin manager
 
+Neovim loads plugins from its package directory by itself. Put Sherpa there:
+
 ```sh
 git clone --branch prototype https://github.com/tyrellcurry/sherpa.nvim \
-  ~/.local/share/nvim/site/pack/sherpa/start/sherpa.nvim
+  "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/site/pack/sherpa/start/sherpa.nvim"
 ```
 
-and add `require("sherpa").setup({})` to your config.
+and add one line to `~/.config/nvim/init.lua`, which may be the only line in it:
+
+```lua
+require("sherpa").setup({})   -- or { provider = "fake" } for the demo
+```
+
+- `setup()` defines the mappings and picks the provider. Without it only the `:Sherpa`
+  command is there, with the defaults.
+- The leader key of Neovim is a backslash unless you set `vim.g.mapleader`, so
+  `<leader>as` is `\as`. Set the leader before the line above if you want another one.
+- For `:help sherpa`, run this once:
+  `:exe "helptags" stdpath("data") .. "/site/pack/sherpa/start/sherpa.nvim/doc"`
+- Update with `git pull` in that directory. Delete the directory to uninstall.
+- To load it only when you ask for it, clone into `pack/sherpa/opt/` instead of `start/` and
+  put `vim.cmd.packadd("sherpa.nvim")` before `setup()`.
 
 Run `:checkhealth sherpa` to verify the provider and the mappings.
 
@@ -420,7 +449,8 @@ Edit mode temporarily holds unaccepted text in a real buffer, so it is fenced in
   made elsewhere in the file stay, saved or unsaved, from before the session or
   during it.
 - A file the session created is deleted only if nothing else was added to it, and
-  directories it created are removed only if they are empty.
+  directories it created are removed only if they are empty. A window that showed the file goes
+  back to what it had before.
 - Everything is checked first. If any file cannot be separated cleanly (you edited
   a line a session change also touches or sits next to, a file is gone, the
   file on disk and its buffer disagree) the whole Nuke is refused, nothing at
@@ -482,14 +512,26 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 146 tests, isolated Neovim, no network, no agent
+make test                       # 153 tests, isolated Neovim, no network, no agent
+make test-vanilla               # only the check that Sherpa works as the only plugin
 make test FILTER=safety         # only tests whose name contains "safety"
 SPEC=sidebar make test          # only tests/sidebar_spec.lua
+make test NVIM=/path/to/nvim    # with another version of Neovim
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
 make smoke-codex                # real codex CLI on a temporary fixture (uses tokens)
 ```
 
-The test run ignores your Neovim config and uses temporary XDG directories.
+The test run ignores your Neovim config and uses temporary XDG directories. It needs `make`,
+a POSIX shell and Neovim, and no test framework.
+
+`make test-vanilla` is part of `make test`. It copies Sherpa into the package directory of an
+empty temporary home, starts a stock Neovim there in a terminal, and types real keys: the
+default leader, a goal, a decision, the plan, questions, a revision, an edit by hand, accept,
+Final Review, exit, Nuke and `:qa`. It checks the files on disk at each step. That Neovim gets
+none of your environment, an empty `PATH` and the `fake` provider, so no agent CLI can be
+started. The check fails if any package, script or Lua module is loaded or available that is
+neither Neovim's own nor Sherpa's, if another process was started, or if a message stops at a
+hit-enter prompt.
 
 ## Limitations of this prototype
 

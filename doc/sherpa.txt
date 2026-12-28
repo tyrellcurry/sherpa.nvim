@@ -8,6 +8,23 @@ your decisions, and proposes one change at a time as an inline diff. Nothing is
 applied until you accept it. See README.md for installation and a walkthrough.
 
 ==============================================================================
+REQUIREMENTS                                            *sherpa-requirements*
+
+Neovim 0.10 or newer, and nothing else for Sherpa itself: no other plugin and no
+plugin manager.
+
+For real work it needs one agent CLI on your PATH, already logged in: `claude`
+(the default) or `codex`, or a command of your own. The "fake" provider runs a
+demo session without any.
+
+INSTALLATION WITHOUT A PLUGIN MANAGER                        *sherpa-install*
+
+Sherpa is a native package, see |packages|. Clone it into >
+    ~/.local/share/nvim/site/pack/sherpa/start/sherpa.nvim
+<and call `require("sherpa").setup({})` in your |init.lua|. The leader key is a
+backslash unless you set |mapleader| before that, so `<leader>as` is `\as`.
+
+==============================================================================
 SETUP                                                          *sherpa-setup*
 
 >lua
