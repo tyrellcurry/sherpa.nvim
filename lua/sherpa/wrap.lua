@@ -13,10 +13,12 @@ end
 --- Longer ones break after a slash, else after other punctuation, else anywhere.
 --- @param indent integer cells left blank at the start of every row but the first
 --- @return table rows list of { from, to, pad }: byte offsets, end exclusive, and the
---- cells left blank after the text
+--- cells left blank after the text. It also has the width, indent and tabstop it was made for.
 function M.rows(line, width, indent, tabstop)
+  local rows = { width = width, indent = indent, tabstop = tabstop }
   if not line:find("\t", 1, true) and vim.fn.strdisplaywidth(line) <= width then
-    return { { 0, #line, 0 } }
+    rows[1] = { 0, #line, 0 }
+    return rows
   end
   local chars, byte = {}, 0
   for _, c in ipairs(vim.fn.split(line, "\\zs")) do
@@ -44,7 +46,6 @@ function M.rows(line, width, indent, tabstop)
     return true
   end
 
-  local rows = {}
   local first, i, col = 1, 1, 0
   local word, strong, weak, seen -- break candidates in this row, as { index, col }
   while chars[i].text do
@@ -73,6 +74,40 @@ function M.rows(line, width, indent, tabstop)
   end
   rows[#rows + 1] = { chars[first].from, byte, 0 }
   return rows
+end
+
+--- The characters of row `i` as { byte offset, first cell, cell after the last }.
+local function cells_of(line, rows, i)
+  local out, byte, col = {}, rows[i][1], i > 1 and rows.indent or 0
+  local before = (i - 1) * rows.width -- tab stops count from the start of the line
+  for _, c in ipairs(vim.fn.split(line:sub(rows[i][1] + 1, rows[i][2]), "\\zs")) do
+    local w = c == "\t" and rows.tabstop - (before + col) % rows.tabstop or vim.fn.strdisplaywidth(c)
+    out[#out + 1] = { byte, col, col + w }
+    byte, col = byte + #c, col + w
+  end
+  return out
+end
+
+--- The cell in row `i` at which the character at `byte` starts.
+function M.column(line, rows, i, byte)
+  local found = 0
+  for _, c in ipairs(cells_of(line, rows, i)) do
+    if c[1] <= byte then
+      found = c[2]
+    end
+  end
+  return found
+end
+
+--- The byte offset of the character at `cell` in row `i`, or of the one closest to it.
+function M.byte(line, rows, i, cell)
+  local found = rows[i][1]
+  for _, c in ipairs(cells_of(line, rows, i)) do
+    if c[2] <= cell then
+      found = c[1]
+    end
+  end
+  return found
 end
 
 return M

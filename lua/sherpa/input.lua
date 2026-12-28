@@ -211,12 +211,7 @@ function M.exit(info, on_choice)
   local n = info.steps
   local changes = n == 0 and "nothing was accepted yet"
     or string.format("%d change%s in %d file%s", n, n == 1 and "" or "s", info.files, info.files == 1 and "" or "s")
-  local lines = {
-    "",
-    " Sessions are not saved. Exiting loses the plan progress, the",
-    " conversation, and any work that is not accepted yet.",
-    "",
-  }
+  local lines = { "" }
   if info.busy then
     lines[#lines + 1] = " ! The agent is running and will be stopped."
   end
@@ -232,12 +227,11 @@ function M.exit(info, on_choice)
     lines[#lines + 1] = text
     ids[#ids + 1] = id
   end
-  option("cancel", "   Cancel   keep the session running")
-  option("keep", "   Exit     end the session, accepted changes stay and are saved")
-  option("nuke", "   Nuke     end the session and take the accepted changes back out")
+  option("cancel", "   Cancel        Keep working.")
+  option("keep", "   Save & Exit   Save accepted changes and exit.")
+  option("nuke", "   Nuke          Undo session changes and exit.")
   lines[#lines + 1] = ""
-  lines[#lines + 1] = " Nuke only removes what this session applied. Your other edits stay,"
-  lines[#lines + 1] = " and it refuses to run if the two cannot be separated safely."
+  lines[#lines + 1] = " Nuke preserves unrelated edits and stops on conflicts."
 
   local buf, win = open_float(lines, {
     title = "Exit this Agent session?",

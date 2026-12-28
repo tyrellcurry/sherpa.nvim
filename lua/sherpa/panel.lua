@@ -4,10 +4,11 @@
 --- the left side. It is opened and updated without taking focus, and it is made of
 --- ordinary windows: move into it, scroll it and resize it like any other. Only the
 --- rows that never scroll are floats, on top of the window they belong to: the blank row
---- under each title, and the last rows of the Overview.
+--- under each title, the one at the bottom of Comms, and the last rows of the Overview.
 local activity = require("sherpa.activity")
 local config = require("sherpa.config")
 local markup = require("sherpa.markup")
+local motion = require("sherpa.motion")
 local nav = require("sherpa.nav")
 local wrap = require("sherpa.wrap")
 
@@ -17,7 +18,10 @@ M.ns = vim.api.nvim_create_namespace("sherpa_panel")
 M.loading_ns = vim.api.nvim_create_namespace("sherpa_loading")
 M.rule_ns = vim.api.nvim_create_namespace("sherpa_rule")
 M.foot = 0 -- how many rows are pinned to the bottom of the Overview
-M.pins = {} -- windows with rows that never scroll: foot, plan_gap, log_gap
+M.pins = {} -- windows with rows that never scroll: foot, plan_gap, log_gap, log_pad
+M.tops = {} -- window -> the topline and skipcol it was last settled at
+M.pushed = {} -- window -> where a scroll moved its cursor to
+M.tall = false -- whether the blank row of Comms makes room for the text, see M.settle
 M.meta = {} -- log line number -> { file = ... }
 M.drawn = {} -- log line number -> how the line is painted, see paint_line
 M.unseen = false
@@ -72,6 +76,13 @@ local function make_buf(name)
   vim.keymap.set("n", "q", function()
     M.leave()
   end, { buffer = buf, nowait = true, desc = "Agent: back to the code" })
+  for by, keys in pairs({ [1] = { "j", "<Down>", "gj" }, [-1] = { "k", "<Up>", "gk" } }) do
+    for _, key in ipairs(keys) do
+      vim.keymap.set({ "n", "x" }, key, function()
+        M.move(by * vim.v.count1)
+      end, { buffer = buf, nowait = true, desc = "Agent: " .. (by > 0 and "down" or "up") .. " by displayed rows" })
+    end
+  end
   return buf
 end
 
@@ -109,7 +120,10 @@ end
 
 local function style(win, wrapped)
   local wo = setlocal(win)
-  wo.number = false
+  -- The edge is a 'statuscolumn'. This gives it its width before it is drawn as well, or
+  -- a scroll before the next redraw would count the rows of a wrapped line at another width.
+  wo.number = true
+  wo.numberwidth = EDGE
   wo.relativenumber = false
   wo.signcolumn = "no"
   wo.foldcolumn = "0"
@@ -123,7 +137,9 @@ local function style(win, wrapped)
   wo.breakindent = win ~= M.log_win
   wo.breakindentopt = "list:-1" -- marked lines wrap under their text, see formatlistpat
   wo.showbreak = "NONE"
-  wo.scrolloff = 1 -- the first row is under the blank one
+  -- M.settle keeps the cursor off the pinned rows, by the row and not by the line.
+  wo.scrolloff = 0
+  wo.smoothscroll = true
   wo.sidescrolloff = 0
 end
 
@@ -223,7 +239,8 @@ function M.paint()
       end
       local wo = setlocal(win)
       wo.fillchars = string.format("eob:%s,wbr:%s", edge, rule) .. (focused and "" or no_separator())
-      wo.statuscolumn = "%#" .. group .. "#" .. edge
+      local column = "%#" .. group .. "#" .. edge
+      wo.statuscolumn = column
       wo.winhighlight =
         string.format("EndOfBuffer:%s,WinSeparator:%s,WinBar:Normal,WinBarNC:NormalNC", group, group)
       wo.winbar = string.format("%%#%s#%s%%#SherpaTitle# %s %s%%#%s#%%=", group, rule, title, note, group)
@@ -231,9 +248,13 @@ function M.paint()
         paint_status(rule, edge, group)
       end
       -- Pinned rows have the background of the window they are in.
-      for _, pin in ipairs(win == M.plan_win and { "foot", "plan_gap" } or win == M.log_win and { "log_gap" } or {}) do
+      for _, pin in ipairs(win == M.plan_win and { "foot", "plan_gap" } or win == M.log_win and { "log_gap", "log_pad" } or {}) do
         if valid_win(M.pins[pin]) then
-          setlocal(M.pins[pin]).winhighlight = "NormalFloat:" .. (focused and "Normal" or "NormalNC")
+          local pinned = setlocal(M.pins[pin])
+          pinned.winhighlight = "NormalFloat:" .. (focused and "Normal" or "NormalNC")
+          if pin ~= "foot" then
+            pinned.statuscolumn = column
+          end
         end
       end
     end
@@ -318,7 +339,7 @@ function M.open()
     callback = function()
       if M.is_open() and not M.rendering then
         remember_width()
-        local follow = M.at_tail()
+        local follow = M.following()
         M.split()
         M.layout()
         if M.last then
@@ -331,20 +352,21 @@ function M.open()
           M.to_tail()
         else
           restore()
+          M.settle(M.log_win, true)
         end
+        M.settle(M.plan_win, true)
       end
     end,
   })
   vim.api.nvim_create_autocmd("WinScrolled", {
     group = group,
     callback = function()
-      -- Only a scroll by the reader counts, not the shift a resize causes.
-      local e = M.log_win and vim.v.event[tostring(M.log_win)]
-      if e and e.height == 0 and e.width == 0 and not M.rendering then
-        remember()
-      end
-      if M.plan_win and vim.v.event[tostring(M.plan_win)] then
-        M.uncover(false)
+      for _, win in ipairs({ M.log_win or -1, M.plan_win or -1 }) do
+        -- Only a scroll by the reader counts, not the shift a resize causes.
+        local e = vim.v.event[tostring(win)]
+        if e and e.height == 0 and e.width == 0 and not M.rendering then
+          M.settle(win, false)
+        end
       end
     end,
   })
@@ -352,13 +374,28 @@ function M.open()
     group = group,
     buffer = M.plan_buf,
     callback = function()
-      -- The event for a cursor that was moved along only comes with the next key.
-      M.uncover(vim.api.nvim_win_get_cursor(0)[1] ~= M.moved_to)
+      M.cursor_moved()
     end,
+  })
+  -- What changed in the Overview while text in it was being selected.
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = group,
+    pattern = "*:n",
+    callback = vim.schedule_wrap(function()
+      if M.held and M.last then
+        M.render(M.last)
+      end
+    end),
   })
   -- The pinned rows go with their window: not over a file that was opened in it, and not
   -- on their own when it is closed.
-  vim.api.nvim_create_autocmd("BufWinEnter", { group = group, callback = M.place_pins })
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    callback = function()
+      M.place_pins()
+      M.paint()
+    end,
+  })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     callback = function(ev)
@@ -373,8 +410,8 @@ function M.open()
     group = group,
     buffer = M.log_buf,
     callback = function()
-      remember()
-      if M.unseen and M.at_tail() then
+      M.cursor_moved()
+      if M.unseen and M.following() then
         M.unseen = false
         M.paint()
       end
@@ -422,6 +459,7 @@ function M.close()
     return valid_win(w) and nav.is_sherpa_buf(vim.api.nvim_win_get_buf(w))
   end, { M.plan_win or -1, M.log_win or -1 }))
   M.plan_win, M.log_win, M.view = nil, nil, nil
+  M.tops, M.pushed, M.held, M.tall = {}, {}, nil, false
 end
 
 --- The session ended: close every Sherpa window in every tab (the sidebar, copies of
@@ -478,6 +516,7 @@ function M.reset()
     end
   end
   M.meta, M.drawn = {}, {}
+  M.tops, M.pushed, M.tall = {}, {}, false
   M.unseen = false
   M.last = nil
   M.paint()
@@ -491,24 +530,50 @@ function M.at_tail()
   return vim.api.nvim_win_get_cursor(M.log_win)[1] >= vim.api.nvim_buf_line_count(M.log_buf)
 end
 
---- Go to the end of the log, with the loading bar in view. Neovim does not scroll
---- to virtual lines below the last line by itself.
+--- True while text is selected, or an operator or a search waits for the rest of it.
+local function selecting()
+  local mode = vim.api.nvim_get_mode().mode
+  return mode:find("^[vV\22]") ~= nil or mode:find("^no") ~= nil or (mode == "c" and vim.fn.getcmdtype():find("[/?]") ~= nil)
+end
+
+--- True when new output may move the log: at its end, and with nothing selected in it.
+function M.following()
+  return M.at_tail() and not (vim.api.nvim_get_current_win() == M.log_win and selecting())
+end
+
+--- How a log line is wrapped.
+local function log_rows(lnum)
+  local d = M.drawn[lnum] or {}
+  local line = vim.api.nvim_buf_get_lines(M.log_buf, lnum - 1, lnum, false)[1]
+  local indent = math.min(d.indent or 0, math.floor(M.text_width / 3))
+  return wrap.rows(line, M.text_width, indent, vim.bo[M.log_buf].tabstop)
+end
+
+--- Go to the end of the log, with the loading bar and the blank row below it in view. The
+--- cursor keeps its column when it is there already.
 function M.to_tail()
   if valid_win(M.log_win) and vim.api.nvim_win_get_buf(M.log_win) == M.log_buf then
+    M.layout()
     local last = vim.api.nvim_buf_line_count(M.log_buf)
-    local room = vim.fn.getwininfo(M.log_win)[1].height - (M.loading or 0)
-    local top = last + 1
+    local gap = M.has_gap(M.log_win) and 1 or 0
+    local room = math.max(1, vim.api.nvim_win_get_height(M.log_win) - 1 - gap - (M.loading or 0))
+    local top, skip = last + 1, 0
     repeat
       top = top - 1
-      room = room - vim.api.nvim_win_text_height(M.log_win, { start_row = top - 1, end_row = top - 1 }).all
-    until top == 1 or room < 0
-    if room < 0 and top < last - 1 then
-      top = top + 1
+      local rows = #log_rows(top)
+      skip = math.max(0, rows - room)
+      room = room - rows
+    until top == 1 or room <= 0
+    local at = vim.api.nvim_win_get_cursor(M.log_win)
+    local col = at[1] == last and at[2] or 0
+    if top == last and skip > 0 then
+      -- The line is taller than the window: only its end is in view.
+      col = math.max(col, log_rows(last)[skip + 1 + gap][1])
     end
     vim.api.nvim_win_call(M.log_win, function()
-      vim.fn.winrestview({ lnum = last, col = 0, topline = top })
+      vim.fn.winrestview({ lnum = last, col = col, topline = top, skipcol = skip * M.text_width })
     end)
-    remember()
+    M.settle(M.log_win, true)
   end
   if M.unseen then
     M.unseen = false
@@ -538,10 +603,9 @@ local function paint_line(lnum)
     -- A line highlight that sets a text color would win over the code spans.
     mark(0, { end_col = #line, hl_group = d.hl, priority = 100 })
   end
-  local indent = math.min(d.indent, math.floor(M.text_width / 3))
-  local rows = wrap.rows(line, M.text_width, indent, vim.bo[buf].tabstop)
+  local rows = log_rows(lnum)
   for i, r in ipairs(rows) do
-    local blank = r[3] + indent
+    local blank = r[3] + rows.indent
     if i < #rows and blank > 0 then
       mark(r[2], { virt_text = { { string.rep(" ", blank) } }, virt_text_pos = "inline" })
     end
@@ -587,7 +651,7 @@ function M.log(kind, text, meta)
   -- The first line stays empty: it is the one under the blank row.
   local empty = count == 1
   local start = count
-  local follow = M.at_tail()
+  local follow = M.following()
 
   local lines = {}
   local function add(line, drawn, about)
@@ -669,7 +733,7 @@ function M.hide_loading()
   if not M.loading then
     return
   end
-  local follow = M.at_tail()
+  local follow = M.following()
   M.loading = nil
   if valid_buf(M.log_buf) then
     vim.api.nvim_buf_clear_namespace(M.log_buf, M.loading_ns, 0, -1)
@@ -1022,7 +1086,7 @@ function M.split()
   local was = M.rendering
   M.rendering = true
   -- The log changes height with it: a reader who scrolled back keeps their place.
-  local follow = M.at_tail()
+  local follow = M.following()
   local view = vim.api.nvim_win_call(M.log_win, vim.fn.winsaveview)
   pcall(vim.api.nvim_win_set_height, M.plan_win, want)
   if follow then
@@ -1035,7 +1099,8 @@ function M.split()
   M.rendering = was
 end
 
---- True when there is room for a blank row between the title and the text.
+--- True when there is room for a blank row between the title and the text, and in Comms
+--- between the text and the bottom border.
 function M.has_gap(win)
   return not valid_win(win) or vim.api.nvim_win_get_height(win) >= MIN_ROWS
 end
@@ -1052,7 +1117,6 @@ end
 --- Put `rows` rows of `buf` over the first or the last rows of a section. They cannot be
 --- entered, and the mouse goes through to the window below.
 local function pin(name, buf, win, section, rows, bottom)
-  local col = bottom and 0 or EDGE -- the last rows draw the edge themselves, see paint_status
   local old = M.pins[name]
   if rows == 0 or not M.is_open() or vim.api.nvim_win_get_buf(win) ~= section then
     if valid_win(old) then
@@ -1066,8 +1130,8 @@ local function pin(name, buf, win, section, rows, bottom)
     win = win,
     anchor = bottom and "SW" or "NW",
     row = bottom and vim.api.nvim_win_get_height(win) - 1 or 0, -- the title does not count
-    col = col,
-    width = math.max(1, vim.api.nvim_win_get_width(win) - col),
+    col = 0, -- with the edge: a line that is cut at the top has a "<<<" there
+    width = vim.api.nvim_win_get_width(win),
     height = rows,
     focusable = false,
     zindex = 20, -- below every dialog and menu
@@ -1095,29 +1159,177 @@ end
 function M.place_pins()
   pin("foot", M.foot_buf, M.plan_win, M.plan_buf, M.foot, true)
   pin("plan_gap", M.gap_buf, M.plan_win, M.plan_buf, M.has_gap(M.plan_win) and 1 or 0)
-  pin("log_gap", M.gap_buf, M.log_win, M.log_buf, M.has_gap(M.log_win) and 1 or 0)
+  pin("log_gap", M.gap_buf, M.log_win, M.log_buf, M.has_gap(M.log_win) and not M.tall and 1 or 0)
+  pin("log_pad", M.gap_buf, M.log_win, M.log_buf, M.has_gap(M.log_win) and 1 or 0, true)
 end
 
---- Keep the cursor of the Overview out from under the pinned rows: scroll for it, or
---- after a scroll move it along.
-function M.uncover(scroll)
-  if not valid_win(M.plan_win) or not valid_win(M.pins.foot) then
+--- The first line with text. Above it is the empty one that the blank row covers.
+local function first_line(buf)
+  local covered = buf == M.log_buf or (buf == M.plan_buf and M.has_gap(M.plan_win))
+  return covered and vim.api.nvim_buf_line_count(buf) > 1 and 2 or 1
+end
+
+--- Move the cursor of the current window by displayed rows.
+--- @param settled boolean|nil leave the view as it is
+function M.move(by, settled)
+  local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  local wrapped = vim.wo[win].wrap
+  if wrapped and (buf ~= M.log_buf or vim.api.nvim_win_get_width(win) - EDGE ~= M.text_width) then
+    -- A copy of the log at another width: only Neovim knows its rows.
+    return vim.cmd("normal! " .. math.abs(by) .. (by > 0 and "gj" or "gk"))
+  end
+  motion.move(by, wrapped and log_rows or function(lnum)
+    local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1]
+    return { { 0, #line, 0 }, width = 0, indent = 0, tabstop = vim.bo[buf].tabstop }
+  end, first_line(buf))
+  if not settled and (win == M.log_win or win == M.plan_win) then
+    M.settle(win, true)
+  end
+end
+
+local function scroll_row(down)
+  vim.cmd("normal! " .. (down and "\5" or "\25"))
+end
+
+--- The separator between two messages that is right next to the blank row at a border of
+--- Comms, so that there seem to be two blank rows. The one at the top comes first.
+--- @param rows integer the height of the text, with the blank rows
+--- @return integer|nil line, boolean at_top
+local function doubled(view, rows)
+  local row, last = -math.floor(view.skipcol / M.text_width), vim.api.nvim_buf_line_count(M.log_buf)
+  for lnum = view.topline, last - 1 do
+    row = row + #log_rows(lnum) -- where this line ends
+    if row >= rows then
+      return nil, false
+    elseif row == 2 or row == rows - 1 then
+      local text = vim.api.nvim_buf_get_lines(M.log_buf, lnum - 1, lnum, false)[1]
+      if text == "" and not (M.drawn[lnum] or {}).rule then
+        return lnum, row == 2
+      end
+    end
+  end
+  return nil, false
+end
+
+--- Bring a section in order after its cursor moved or it was scrolled: the cursor is on
+--- text and not under a pinned row, and there is one blank row at a border, not two.
+--- Neovim always shows a line that is taller than the window from its first row, so there
+--- is no blank row over that one: it could not be read.
+--- @param moved boolean scroll for the cursor. Otherwise the cursor goes along with a scroll.
+function M.settle(win, moved)
+  local log = win == M.log_win
+  local buf = log and M.log_buf or M.plan_buf
+  if not valid_win(win) or not (log or win == M.plan_win) or vim.api.nvim_win_get_buf(win) ~= buf then
     return
   end
-  vim.api.nvim_win_call(M.plan_win, function()
-    -- winline() first: it brings the view up to date with a cursor that just moved.
-    local under = vim.fn.winline() - (vim.api.nvim_win_get_height(0) - 1 - M.foot)
-    local view = vim.fn.winsaveview()
-    if under <= 0 or view.lnum - under < 1 then
-      return
+  vim.api.nvim_win_call(win, function()
+    local first = first_line(buf)
+    if win == vim.api.nvim_get_current_win() and vim.fn.line(".") >= first and vim.fn.line("v") < first and selecting() then
+      vim.cmd("normal! o")
+      vim.api.nvim_win_set_cursor(win, { first, 0 })
+      vim.cmd("normal! o")
     end
-    if scroll then
-      vim.fn.winrestview({ topline = view.topline + under })
+    if vim.fn.line(".") < first then
+      vim.api.nvim_win_set_cursor(win, { first, 0 })
+    end
+
+    local gap = M.has_gap(win) and 1 or 0
+    local bottom = vim.api.nvim_win_get_height(win) - 1 - (log and gap or M.foot)
+    local function top_of()
+      local v = vim.fn.winsaveview()
+      return v.topline, v.skipcol, v
+    end
+    local function is_tall()
+      local line, skip = top_of()
+      return log and line > 1 and skip == 0 and #log_rows(line) >= vim.api.nvim_win_get_height(win) - 1
+    end
+    local function at_top()
+      local line, skip = top_of()
+      return (line == 1 and skip == 0) or is_tall()
+    end
+    local function push()
+      local row = vim.fn.winline()
+      local by = row > bottom and bottom - row or (row <= gap and not at_top()) and gap + 1 - row or 0
+      if by ~= 0 then
+        M.move(by, true)
+      end
+      -- There is no row further down at the end of the text: it has to stay in view.
+      if vim.fn.winline() <= gap and not at_top() then
+        scroll_row(false)
+      end
+    end
+
+    if moved then
+      local limit = bottom
+      if log and vim.fn.line(".") == vim.fn.line("$") then
+        -- The end of the log is in view as a whole, with the loading bar, if it fits.
+        local rows, col, below = log_rows(vim.fn.line(".")), vim.fn.col(".") - 1, 0
+        for _, r in ipairs(rows) do
+          below = below + (r[1] > col and 1 or 0)
+        end
+        if below == 0 or #rows + (M.loading or 0) <= bottom - gap then
+          limit = math.max(limit - below - (M.loading or 0), gap + 1)
+        end
+      end
+      for _ = 1, vim.fn.winline() - limit do
+        scroll_row(true)
+      end
+      for _ = vim.fn.winline(), gap do
+        if not at_top() then
+          scroll_row(false)
+        end
+      end
     else
-      M.moved_to = view.lnum - under
-      vim.fn.winrestview({ lnum = M.moved_to })
+      push()
+    end
+
+    local old = M.tops[win]
+    local line, skip, view = top_of()
+    if log and gap == 1 and not (old and old[1] == line and old[2] == skip) then
+      local up = old and (line < old[1] or (line == old[1] and skip < old[2]))
+      local turned = false
+      for _ = 1, 6 do
+        local blank, high = doubled(view, vim.api.nvim_win_get_height(win) - 1)
+        -- A cursor on the separator stays there.
+        if not blank or (vim.fn.line(".") == blank and not (up and high)) then
+          break
+        end
+        if moved and vim.fn.winline() == (up and bottom or gap + 1) then
+          -- The cursor that this scroll was for would go out of view.
+          if turned then
+            break
+          end
+          up, turned = not up, true
+        end
+        scroll_row(not up)
+        line, skip, view = top_of()
+      end
+      if not moved then
+        push()
+      end
+    end
+    line, skip = top_of()
+    M.tops[win] = { line, skip }
+    if log and M.tall ~= is_tall() then
+      M.tall = not M.tall
+      M.place_pins()
+      M.paint()
+    end
+    if not moved then
+      M.pushed[win] = vim.api.nvim_win_get_cursor(win)
     end
   end)
+  if log then
+    remember()
+  end
+end
+
+--- The event for a cursor that went along with a scroll only comes with the next key.
+function M.cursor_moved()
+  local win = vim.api.nvim_get_current_win()
+  local pushed = M.pushed[win]
+  M.pushed[win] = nil
+  M.settle(win, not vim.deep_equal(pushed, vim.api.nvim_win_get_cursor(win)))
 end
 
 --- @return boolean changed
@@ -1168,10 +1380,12 @@ function M.render(s)
   end
   M.foot, M.status_row = #foot, #foot - below
   draw(M.foot_buf, foot, width)
-  local changed = draw(M.plan_buf, body, width)
+  -- Not under a selection: that would change what is selected. It is drawn when that ends.
+  M.held = open and vim.api.nvim_get_current_win() == M.plan_win and selecting() or nil
+  local changed = not M.held and draw(M.plan_buf, body, width)
   M.place_pins()
   M.paint()
-  if open and vim.api.nvim_win_get_buf(M.plan_win) == M.plan_buf then
+  if open and not M.held and vim.api.nvim_win_get_buf(M.plan_win) == M.plan_buf then
     if #body <= rows - #foot then
       -- It all fits: do not stay scrolled from when it did not.
       vim.api.nvim_win_call(M.plan_win, function()
@@ -1195,7 +1409,7 @@ function M.start_timer(s)
   if M.timer then
     return
   end
-  local follow = M.at_tail()
+  local follow = M.following()
   M.frame = 0
   M.show_loading()
   if follow then

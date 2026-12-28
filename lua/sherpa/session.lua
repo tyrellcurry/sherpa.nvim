@@ -58,6 +58,12 @@ function S:log(kind, text, meta)
   end
 end
 
+--- One entry in Comms for a decision or a command of the user. What they typed is logged as
+--- it is instead, and what was refused or only moves the view is not logged at all.
+function S:did(text)
+  self:log("user", text)
+end
+
 function S:say(role, text)
   table.insert(self.transcript, { role = role, text = text })
 end
@@ -392,7 +398,8 @@ function S:accept()
     self.plan.accepted = true
     self:say("user", "Accepted the plan.")
     local at, total = panel.current_step(self)
-    self:log("agent", string.format("Plan accepted. Starting step %d of %d: %s.", at, total, self.plan.steps[at].title))
+    self:did("Accepted the plan.")
+    self:log("agent", string.format("Starting step %d of %d: %s.", at, total, self.plan.steps[at].title))
     return self:advance()
   elseif self.state ~= "change_review" then
     return self:warn("there is nothing to accept right now")
@@ -411,6 +418,7 @@ function S:accept()
   if not ok then
     return self:warn("not applied: " .. note)
   end
+  self:did("Accepted the change.")
   rollback.after(self, p, rec, written)
   table.insert(self.accepted, { step = p.step, title = p.title, rel = p.rel, user_edited = p.user_edited })
   local steps = self.plan and self.plan.steps or {}
@@ -488,6 +496,7 @@ function S:edit()
     diff.render(p)
     return self:warn("cannot edit: " .. err)
   end
+  self:did("Started editing the change.")
   self:refresh()
   return true
 end
@@ -499,6 +508,9 @@ function S:finish_edit(opts)
   if not p or not lines then
     self:refresh()
     return false
+  end
+  if opts.review and (util.lines_equal(lines, p.base_lines) or util.lines_equal(lines, p.new_lines)) then
+    self:did("Finished editing.")
   end
   if util.lines_equal(lines, p.base_lines) then
     diff.render(p)
@@ -528,7 +540,7 @@ function S:submit_edit(lines, review)
     diff.render(p)
   end
   self:say("user", "Manually edited the proposal '" .. p.title .. "'.")
-  self:log("user", "Edited the proposal by hand. It is still not applied.")
+  self:did("Edited the change by hand.")
   if review == false then
     self:refresh()
     return true
@@ -551,11 +563,13 @@ function S:discard()
   if self.state == "change_review" then
     local p = self.proposal
     self:say("user", "Discarded the proposal '" .. p.title .. "'.")
+    self:did("Discarded the change.")
     self:drop_proposal()
     self.resume = { kind = "step", extra = {} }
     self:log("agent", "Discarded, not applied: " .. p.title)
   elseif self.state == "plan_review" then
     self:say("user", "Discarded the proposed plan.")
+    self:did("Discarded the plan.")
     self.plan = nil
     self.resume = { kind = "plan", extra = {} }
     self:log("agent", "Plan discarded. Nothing was applied.")
@@ -576,7 +590,7 @@ function S:replan(reason)
   self:drop_proposal()
   self.pending_decision = nil
   self:say("user", "Asked to replan" .. (reason and reason ~= "" and (": " .. reason) or "."))
-  self:log("user", "Replan" .. (reason and reason ~= "" and (": " .. reason) or ""))
+  self:did(reason and reason ~= "" and ("Replan: " .. reason) or "Asked for a new plan.")
   return self:request(self.plan and "replan" or "plan", { reason = reason, feedback = reason })
 end
 
@@ -587,12 +601,14 @@ function S:next()
   end
   if self.state == "change_review" and self.proposal and self.proposal.stale then
     self:say("user", "The proposal went stale because the file changed; asked for a fresh one.")
+    self:did("Asked for a fresh change.")
     self:drop_proposal()
     return self:request("step")
   end
   if self.state ~= "held" then
     return self:warn("nothing to continue; the session is waiting for: " .. self.state)
   end
+  self:did(self.findings and "Asked for a fix." or "Continued.")
   local r = self.resume or { kind = self.plan and "step" or "plan", extra = {} }
   return self:request(r.kind, r.extra)
 end
@@ -641,6 +657,7 @@ function S:cancel(quiet)
     self.state = "held"
   end
   if not quiet then
+    self:did("Cancelled the agent.")
     self:log("agent", "Cancelled while " .. panel.busy_text(b.kind) .. ". Nothing new was applied.")
   end
   self:refresh()
@@ -648,6 +665,7 @@ function S:cancel(quiet)
 end
 
 function S:stop()
+  self:did("Stopped the session.")
   self:cancel(true)
   self:drop_proposal()
   self.pending_decision = nil
@@ -664,6 +682,7 @@ function S:exit(mode)
   if self.state == "stopped" then
     return self:warn("this session was stopped")
   end
+  self:did(mode == "nuke" and "Chose Nuke." or "Chose Save & Exit.")
   if mode == "nuke" then
     -- Hand edits go back into the proposal first, so a refusal loses nothing.
     if self.editing then
