@@ -112,10 +112,24 @@ function H.log()
   return table.concat(require("sherpa.panel").log_lines(), "\n")
 end
 
+--- Every line of the log buffer, by its line number.
+function H.log_buffer()
+  return vim.api.nvim_buf_get_lines(require("sherpa.panel").log_buf, 0, -1, false)
+end
+
 --- The title row of a window as it is drawn, without the fill at the end.
 function H.title(win)
   local bar = vim.api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true, fillchar = " " })
   return vim.trim(bar.str)
+end
+
+--- The Status row at the bottom of the Overview.
+function H.status()
+  for _, l in ipairs(require("sherpa.panel").foot_lines()) do
+    if l:find("^ Status  ") then
+      return vim.trim(l)
+    end
+  end
 end
 
 --- Every window in any tab that shows a Sherpa buffer.

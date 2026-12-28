@@ -491,7 +491,9 @@ T.test("exit ui: works when the sidebar holds the last windows", function()
     local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
     vim.o.hidden = true
     vim.cmd("close")
-    T.eq(2, #api.nvim_list_wins(), "only the sidebar is left")
+    T.eq({ panel.log_win, panel.plan_win }, vim.tbl_filter(function(w)
+      return api.nvim_win_get_config(w).relative == ""
+    end, api.nvim_list_wins()), "only the sidebar is left")
     T.ok(s:exit(how))
     no_ui(how)
     T.eq(1, #api.nvim_list_wins())
@@ -560,7 +562,7 @@ T.test("exit ui: Cancel and a refused Nuke leave everything where it is", functi
     T.eq(w, api.nvim_get_current_win())
   end
   T.ok(H.log():find("Nuke refused", 1, true))
-  T.ok(H.title(panel.plan_win):find("waiting for you", 1, true), "the status is still live")
+  T.ok(H.status():find("waiting for you", 1, true), "the status is still live")
 end)
 
 T.test("exit ui: what the user has to know is notified, since the log is gone", function()

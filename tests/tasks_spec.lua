@@ -42,8 +42,8 @@ T.test("plan: every plan, revision and replan ends with one Final Review", funct
   local s = H.idle()
   T.eq(want, titles(s.plan.steps))
   T.eq(
-    { "", " Planned Tasks", " ○ 0. Plan, waiting for your approval", " ○ 1. Fix add", " ○ 2. Update tests", " ○ 3. Final Review" },
-    vim.list_slice(panel.plan_lines(), 1, 6),
+    { " Planned Tasks", " ○ 0. Plan, waiting for your approval", " ○ 1. Fix add", " ○ 2. Update tests", " ○ 3. Final Review" },
+    vim.list_slice(panel.plan_lines(), 1, 5),
     "the full scope, before anything is changed"
   )
   s:revise("shorter")
@@ -84,7 +84,7 @@ T.test("tasks: one task takes several changes, each with its own approval", func
   T.eq(1, select(2, H.log():gsub("Step 1/2  Repair add", "")), "one header")
   s:accept()
   T.eq({ "final", "done", "active" }, { s.busy.kind, s.plan.steps[1].status, s.plan.steps[2].status })
-  T.eq("─ Status  ● doing the final review (0s)", H.title(panel.plan_win))
+  T.eq("Status  ● doing the final review (0s)", H.status())
   T.eq("working", s.state, "not done before the review is")
   H.idle()
   T.eq("done", s.state)
@@ -123,7 +123,7 @@ T.test("final review: issues are not done, they are fixed and reviewed again", f
   H.idle()
   T.eq({ "held", "active" }, { s.state, s.plan.steps[2].status })
   T.ok(H.log():find("Final Review found issues, not fixed yet: add has no comment\n  Not verified: the tests.", 1, true), H.log())
-  T.ok(H.title(panel.plan_win):find("paused: the final review found issues", 1, true))
+  T.ok(H.status():find("paused: the final review found issues", 1, true))
   T.ok(table.concat(panel.plan_lines(), "\n"):find("fix the issues", 1, true))
   vim.wait(50)
   T.eq(3, #calls, "nothing is fixed without the user")

@@ -1,4 +1,5 @@
 -- Minimal test runner: nvim --headless -u NONE -i NONE -l tests/run.lua [filter]
+-- SPEC=sidebar in the environment runs only tests/sidebar_spec.lua.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
 vim.cmd("runtime plugin/sherpa.lua")
@@ -70,7 +71,7 @@ function T.wait(cond, msg, timeout)
   end
 end
 
-for _, spec in ipairs(vim.fn.sort(vim.fn.glob(root .. "/tests/*_spec.lua", false, true))) do
+for _, spec in ipairs(vim.fn.sort(vim.fn.glob(root .. "/tests/" .. (vim.env.SPEC or "*") .. "_spec.lua", false, true))) do
   dofile(spec)
 end
 

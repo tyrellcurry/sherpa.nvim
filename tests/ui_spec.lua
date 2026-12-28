@@ -57,7 +57,7 @@ T.test("nav: explore mode never follows", function()
   s:accept()
   H.idle()
   T.eq(notes, api.nvim_win_get_buf(win))
-  T.ok(table.concat(panel.plan_lines(), "\n"):find("Follow: off", 1, true))
+  T.eq(" Follow: off (explore)", panel.foot_lines()[1])
 end)
 
 T.test("nav: open the file of a change from the log and jump back", function()
@@ -67,7 +67,7 @@ T.test("nav: open the file of a change from the log and jump back", function()
   local win, notes = api.nvim_get_current_win(), api.nvim_get_current_buf()
   H.to_change({ plan = { H.plan }, step = { H.fix } }, { follow = false })
   local row
-  for i, l in ipairs(panel.log_lines()) do
+  for i, l in ipairs(H.log_buffer()) do
     if l:find("not applied yet: Fix add (calc.lua:4)", 1, true) then
       row = i
     end

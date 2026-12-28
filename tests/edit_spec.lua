@@ -17,7 +17,8 @@ end
 
 local function badge()
   for _, w in ipairs(api.nvim_list_wins()) do
-    if api.nvim_win_get_config(w).relative == "win" then
+    local cfg = api.nvim_win_get_config(w)
+    if cfg.relative == "win" and not vim.b[api.nvim_win_get_buf(cfg.win)].sherpa then
       return table.concat(api.nvim_buf_get_lines(api.nvim_win_get_buf(w), 0, -1, false), "\n")
     end
   end
@@ -56,7 +57,7 @@ T.test("edit: toggles in place in the code window, review, then explicit accept"
   T.eq({}, marks(buf, "line_hl_group", "SherpaUserEdit"), "nothing is the user's yet")
   T.ok(badge():find("EDIT", 1, true), "a persistent EDIT indicator")
   T.ok(badge():find("finish and review", 1, true), "with the way out")
-  T.ok(H.title(panel.plan_win):find("Status  ✎ EDIT MODE", 1, true))
+  T.ok(H.status():find("Status  ✎ EDIT MODE", 1, true))
   T.eq("  return a - b", H.read(dir .. "/calc.lua")[4], "disk is untouched")
 
   api.nvim_buf_set_lines(buf, 3, 4, false, { "  return math.floor(a + b)" })

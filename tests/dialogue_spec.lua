@@ -101,7 +101,7 @@ T.test("dialogue: one acknowledgement per goal, at once, and only for the user",
   }, require("sherpa.panel").log_lines(), "it is there before the agent has said anything")
   local s = H.session()
   T.eq("plan", s.busy.kind)
-  T.ok(H.title(require("sherpa.panel").plan_win):find("● planning (0s)", 1, true), "the status stays live")
+  T.ok(H.status():find("● planning (0s)", 1, true), "the status stays live")
   T.eq(1, #calls, "it takes no extra agent call")
 
   H.idle()
@@ -160,7 +160,7 @@ local function drawn()
     local into = ({ SherpaCodeBlock = blocks, SherpaCode = spans })[m[4].hl_group]
     if into then
       T.eq(m[2], m[4].end_row)
-      into[#into + 1] = lines[m[2] + 1]:sub(m[3] + 1, m[4].end_col)
+      into[#into + 1] = lines[m[2]]:sub(m[3] + 1, m[4].end_col)
     end
     T.ok(not (m[4].line_hl_group or ""):find("Code"), "the fill never takes a whole row")
   end

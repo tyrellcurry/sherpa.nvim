@@ -42,12 +42,24 @@ local function drawn()
   return vim.tbl_map(text_of, cells())
 end
 
-local function dots()
+local function bars()
   return api.nvim_buf_get_extmarks(panel.log_buf, panel.loading_ns, 0, -1, { details = true })
 end
 
-local function is_dots(row)
-  return row:gsub("•", "·") == "  · · ·"
+local function is_bar(row)
+  return row:find("^  ||||+  %u%l+ing ") ~= nil
+end
+
+--- The bar as text, with # for the lit ticks.
+local function ticks()
+  local out = {}
+  for _, c in ipairs(bars()[1][4].virt_lines[#bars()[1][4].virt_lines]) do
+    if c[1] == "|" then
+      out[#out + 1] = c[2] == "SherpaLoading" and "#" or "|"
+      T.ok(c[2] == "SherpaLoading" or c[2] == "SherpaLoadingMuted")
+    end
+  end
+  return table.concat(out)
 end
 
 -- Wrapping ---------------------------------------------------------------------------
@@ -100,7 +112,7 @@ local SAMPLES = {
 T.test("markup: on screen only code text is filled, at every width", function()
   sherpa.setup({ mappings = false }) -- defines the colors
   for _, width in ipairs({ 24, 28, 33, 40 }) do
-    screen()
+    screen(40)
     panel.width = width
     panel.reset()
     panel.open()
@@ -152,7 +164,7 @@ T.test("markup: a wrapped path is one piece of text, and wraps again on a resize
   local function rows()
     return vim.tbl_filter(function(r)
       return r ~= ""
-    end, vim.list_slice(drawn(), 2))
+    end, vim.list_slice(drawn(), 3))
   end
   local wide = rows()
   resize(28)
@@ -169,42 +181,45 @@ T.test("markup: a wrapped path is one piece of text, and wraps again on a resize
   T.eq(wide, rows(), "nothing is left over from the narrow layout")
   api.nvim_win_call(panel.log_win, function()
     vim.fn.setreg("a", "")
-    vim.cmd('silent 2normal! "ayy')
+    vim.cmd('silent 3normal! "ayy')
   end)
   T.eq(line .. "\n", vim.fn.getreg("a"), "a yank has no breaks or blanks in it")
 end)
 
--- Loading indicator --------------------------------------------------------------------
+-- Loading bar ----------------------------------------------------------------------------
 
-T.test("loading: dots under the latest message, animated, and never in the text", function()
+T.test("loading: a bar under the latest message, animated, and never in the text", function()
   H.fixture()
   screen()
   H.script({ plan = { { delay = 900, response = H.plan } } })
   sherpa.start("fix calc")
   local s = H.session()
-  local lines = panel.log_lines()
+  local lines = H.log_buffer()
   T.eq("  Got it. Planning how to fix calc.", lines[#lines])
-  T.eq(1, #dots())
-  T.eq(#lines - 1, dots()[1][2], "on the last line")
+  T.eq(1, #bars())
+  T.eq(#lines - 1, bars()[1][2], "on the last line")
   local rows = drawn()
+  T.eq({ "", "You" }, { rows[1], rows[2] }, "a blank row below the title")
   T.ok(rows[#lines]:find("Planning how to fix calc", 1, true), "the acknowledgement comes first")
   T.eq("", rows[#lines + 1])
-  T.ok(is_dots(rows[#lines + 2]), "then the dots: " .. rows[#lines + 2])
-  local first, frames = rows[#lines + 2], {}
+  T.eq("  ||||||||||||  Working on the plan", rows[#lines + 2], "then the bar and what goes on")
+  local first, frames = ticks(), {}
+  T.eq("####||||||||", first)
   T.wait(function()
-    local now = drawn()[#lines + 2]
+    local now = ticks()
+    T.eq({ 12, 4 }, { #now, select(2, now:gsub("#", "")) }, "always as many lit ticks: it is not a percentage")
     frames[now] = true
-    return vim.tbl_count(frames) == 3
-  end, "three frames, starting from " .. first)
-  T.eq(lines, panel.log_lines(), "no frame is added to the history")
-  T.eq(1, #dots(), "one mark for all of them")
+    return frames["|####|||||||"] and frames["||####||||||"]
+  end, "the lit ticks to move to the right")
+  T.eq(lines, H.log_buffer(), "no frame is added to the history")
+  T.eq(1, #bars(), "one mark for all of them")
   s:log("agent", "On the way.")
-  T.eq(#panel.log_lines() - 1, dots()[1][2], "they move down with a new message")
+  T.eq(#H.log_buffer() - 1, bars()[1][2], "it moves down with a new message")
   H.idle()
-  T.eq(0, #dots())
+  T.eq(0, #bars())
   T.eq(nil, panel.timer)
   for _, r in ipairs(drawn()) do
-    T.ok(not is_dots(r), "nothing is left on screen")
+    T.ok(not is_bar(r), "nothing is left on screen")
   end
 end)
 
@@ -216,10 +231,10 @@ T.test("loading: gone however the turn ends", function()
     return H.session()
   end
   local function gone(how)
-    T.eq({ 0, nil, nil }, { #dots(), panel.timer, panel.loading }, how)
+    T.eq({ 0, nil, nil }, { #bars(), panel.timer, panel.loading }, how)
     local n = #panel.log_lines()
     vim.wait(350)
-    T.eq({ 0, n }, { #dots(), #panel.log_lines() }, how .. ": and it stays away")
+    T.eq({ 0, n }, { #bars(), #panel.log_lines() }, how .. ": and it stays away")
   end
   for how, plan in pairs({
     done = { delay = 20, response = H.plan },
@@ -227,14 +242,14 @@ T.test("loading: gone however the turn ends", function()
     ["bad reply"] = { delay = 20, response = "no json" },
   }) do
     start(plan)
-    T.eq(1, #dots(), how)
+    T.eq(1, #bars(), how)
     H.idle()
     gone(how)
     H.session():stop()
   end
   for _, how in ipairs({ "cancel", "stop" }) do
     local s = start({ hang = true })
-    T.eq(1, #dots(), how)
+    T.eq(1, #bars(), how)
     s[how](s)
     gone(how)
     s:stop()
@@ -243,7 +258,7 @@ T.test("loading: gone however the turn ends", function()
     local s = start({ delay = 20, response = H.plan })
     H.idle()
     s:ask("why?")
-    T.eq(1, #dots(), mode)
+    T.eq(1, #bars(), mode)
     s:exit(mode)
     gone(mode)
   end
@@ -264,7 +279,7 @@ T.test("loading: gone however the turn ends", function()
   sherpa.panel()
   vim.wait(320)
   sherpa.panel()
-  T.eq(1, #dots(), "it is still there when the sidebar comes back")
+  T.eq(1, #bars(), "it is still there when the sidebar comes back")
   H.idle()
   gone("hidden in between")
 end)
@@ -283,9 +298,9 @@ T.test("loading: stays in view at the end, and never moves a reader who scrolled
     end, drawn())
     return rows[#rows]
   end
-  T.ok(is_dots(last_row()), "a full log is scrolled up for it: " .. last_row())
+  T.ok(is_bar(last_row()), "a full log is scrolled up for it: " .. last_row())
   resize(30)
-  T.ok(is_dots(last_row()), "also after a resize")
+  T.ok(is_bar(last_row()), "also after a resize")
   H.idle()
   T.eq("  because", last_row())
 
@@ -304,10 +319,82 @@ T.test("loading: stays in view at the end, and never moves a reader who scrolled
   local shown = drawn()
   T.eq(vim.list_slice(before, 1, 5), vim.list_slice(shown, 1, 5))
   for _, r in ipairs(shown) do
-    T.ok(not is_dots(r), "it is below what the reader sees")
+    T.ok(not is_bar(r), "it is below what the reader sees")
   end
   H.idle()
   same("when it goes away")
+end)
+
+T.test("loading: says what goes on now, on one row at every width", function()
+  H.fixture()
+  screen()
+  H.script({
+    plan = { { delay = 500, activity = "read", response = H.plan } },
+    ask = { { hang = true, activity = "search" } },
+  })
+  sherpa.start("fix calc")
+  T.wait(function()
+    return table.concat(drawn(), "\n"):find("||  Reading project files", 1, true)
+  end, "the activity on screen")
+  local s = H.idle()
+  T.eq(nil, H.log():find("Reading", 1, true), "it leaves nothing behind")
+  local before = #panel.log_lines()
+  s:ask("why?")
+  local function row()
+    return vim.tbl_filter(is_bar, drawn())
+  end
+  T.eq({ "  ||||||||||||  Working on the answer" }, row(), "a new turn starts with what it is for")
+  T.wait(function()
+    return (row()[1] or ""):find("Searching the project", 1, true)
+  end, "the search")
+  for _, w in ipairs({ { 33, 8, "Searching the proje…" }, { 35, 8, "Searching the project" }, { 24, 5, "Searching the…" }, { 40, 12, "Searching the project" } }) do
+    resize(w[1])
+    T.eq({ "  " .. string.rep("|", w[2]) .. "  " .. w[3] }, row(), "at width " .. w[1])
+    T.eq(w[2], #ticks())
+  end
+  T.eq(before + 3, #panel.log_lines(), "only the question was logged")
+  s:cancel()
+  T.eq({}, row(), "gone with the turn")
+end)
+
+T.test("activity: true to the events, and long enough to read", function()
+  local activity = require("sherpa.activity")
+  local a = activity.new("plan")
+  local hold = activity.HOLD_MS
+  local function at(ms)
+    return activity.current(a, ms)
+  end
+  T.eq("Working on the plan", at(0))
+  activity.push(a, nil)
+  T.eq("Working on the plan", at(0))
+  activity.push(a, "read")
+  activity.push(a, nil) -- over within a millisecond
+  T.eq("Reading project files", at(1))
+  T.eq("Reading project files", at(hold))
+  T.eq("Working on the plan", at(hold + 1))
+  for _, what in ipairs({ "read", "search", "read", "search", "run", "web" }) do
+    activity.push(a, what)
+    activity.push(a, nil)
+  end
+  activity.push(a, "reply:plan")
+  local t = hold + 1
+  local seen = {}
+  for i = 1, 3 do
+    seen[i] = at(t + i * hold)
+  end
+  T.eq({ "Searching the web", "Drafting plan", "Drafting plan" }, seen, "a burst does not pile up")
+  T.eq("Reviewing changes", activity.current(activity.new("final"), 0))
+  for _, kind in ipairs({ "plan", "replan", "step", "revise", "ask", "review", "final" }) do
+    T.ok(#activity.current(activity.new(kind), 0) <= 26, "brief")
+    T.ok(activity.current(activity.new(kind), 0) ~= "Working", "every turn has its own words: " .. kind)
+  end
+  a = activity.new("plan")
+  activity.push(a, "reply:something_new")
+  T.eq("Working on the plan", activity.current(a, 0), "nothing is made up for what is not known")
+  T.eq({ "read", "search", "tool" }, { activity.of_tool("Read"), activity.of_tool("Glob"), activity.of_tool("mcp__x__y") })
+  T.eq({ "read", "search", "search", "run", "run" }, vim.tbl_map(activity.of_command, {
+    "sed -n 1,20p a.lua", 'bash -lc "/usr/bin/rg add"', "ls", "npm test", "",
+  }))
 end)
 
 -- Outcomes -----------------------------------------------------------------------------
@@ -395,7 +482,7 @@ T.test("outcomes: a decision is one message with its options, and guidance is in
   s:decide(1)
   H.idle()
   local function status()
-    return H.title(panel.plan_win) .. "\n" .. table.concat(panel.plan_lines(), "\n")
+    return table.concat(panel.plan_lines(), "\n") .. "\n" .. table.concat(panel.foot_lines(), "\n")
   end
   T.ok(status():find("paused: continue or replan", 1, true) and status():find("<leader>aa continue", 1, true))
   s:next()
@@ -403,43 +490,4 @@ T.test("outcomes: a decision is one message with its options, and guidance is in
   s:edit()
   T.ok(status():find("Nothing is saved or applied yet", 1, true) and status():find("finish and review", 1, true))
   s:edit()
-end)
-
-T.test("sidebar: Status stays at the bottom, as high as its content, in every state", function()
-  H.fixture()
-  vim.cmd.edit("calc.lua")
-  local win = api.nvim_get_current_win()
-  local function anchored(when)
-    local plan, log = panel.plan_win, panel.log_win
-    local bottom = api.nvim_win_get_position(win)[1] + api.nvim_win_get_height(win)
-    T.eq(bottom, api.nvim_win_get_position(plan)[1] + api.nvim_win_get_height(plan), when .. ": at the bottom")
-    T.eq(#panel.plan_lines() + 1, api.nvim_win_get_height(plan), when .. ": no blank rows")
-    T.ok(panel.plan_lines()[#panel.plan_lines()] ~= "", when .. ": ends with the commands")
-    T.eq(1, vim.fn.line("w0", plan), when .. ": from its first row")
-    T.ok(api.nvim_win_get_height(log) > api.nvim_win_get_height(plan), when .. ": Comms is the larger one")
-  end
-  H.script({ plan = { { delay = 30, response = H.plan } }, step = { { delay = 30, response = H.fix }, { error = "boom" } } })
-  sherpa.start("fix calc")
-  local s = H.session()
-  anchored("planning")
-  H.idle()
-  anchored("plan review")
-  for _, width in ipairs({ 24, 33, 70 }) do
-    resize(width)
-    anchored("width " .. width)
-  end
-  s:accept()
-  anchored("working")
-  H.idle()
-  api.nvim_set_current_win(panel.plan_win)
-  vim.cmd("normal! G")
-  s:edit()
-  anchored("edit mode")
-  s:edit()
-  s:accept()
-  H.idle()
-  anchored("paused")
-  vim.o.lines = 34
-  vim.cmd("doautocmd WinResized")
-  anchored("a smaller terminal")
 end)

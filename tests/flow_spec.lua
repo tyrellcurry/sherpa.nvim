@@ -46,7 +46,7 @@ T.test("flow: plan, one change at a time, explicit accept, progress, done", func
   H.idle()
   T.eq("done", s.state)
   T.eq("-- Adds two numbers.", H.read(dir .. "/calc.lua")[3])
-  T.ok(table.concat(panel.plan_lines(), "\n"):find("All 3 steps done", 1, true))
+  T.ok(table.concat(panel.plan_lines(), "\n"):find("Planned Tasks  all done", 1, true))
   T.eq(4, #calls)
 end)
 

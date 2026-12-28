@@ -97,22 +97,26 @@ T.test("cli: built-in providers are read-only by construction", function()
   local d = require("sherpa.config").defaults.providers
   local claude = table.concat(d.claude.cmd, " ")
   T.ok(claude:find("--tools Read,Grep,Glob", 1, true))
+  T.ok(claude:find("--include-partial-messages", 1, true), "which tells when the reply is being written")
   T.ok(not claude:find("Edit", 1, true) and not claude:find("Write", 1, true) and not claude:find("Bash", 1, true))
   T.ok(not claude:find("bypass", 1, true) and not claude:find("dangerously", 1, true))
   T.ok(table.concat(d.codex.cmd, " "):find("--sandbox read-only", 1, true))
 end)
 
---- Feed events to a parser and return what it passes on, the reply and the error.
+--- Feed events to a parser and return what it passes on, the reply, the error and the
+--- activities ("-" when one is over).
 local function parse(format, events)
-  local p, seen = require("sherpa.provider.cli").parsers[format](), {}
+  local p, seen, doing = require("sherpa.provider.cli").parsers[format](), {}, {}
   local function emit(text)
     seen[#seen + 1] = text
   end
   for _, ev in ipairs(events) do
-    p.line(type(ev) == "table" and vim.json.encode(ev) or ev, emit)
+    p.line(type(ev) == "table" and vim.json.encode(ev) or ev, emit, function(what)
+      doing[#doing + 1] = what or "-"
+    end)
   end
   local reply, err = p.finish(emit)
-  return seen, reply, err
+  return seen, reply, err, doing
 end
 
 local function claude_text(text)
@@ -172,6 +176,77 @@ T.test("cli: a failed turn keeps the last message and reports the error once", f
   T.eq({ {}, "overloaded" }, { seen, err })
   seen, _, err = parse("codex", { codex_text("calc.lua is empty."), { type = "turn.failed", error = { message = "overloaded" } } })
   T.eq({ { "calc.lua is empty." }, "overloaded" }, { seen, err })
+end)
+
+T.test("cli: the activity comes from the events, and names no files or commands", function()
+  local function stream(event)
+    return { type = "stream_event", event = event }
+  end
+  local function block(b)
+    return stream({ type = "content_block_start", index = 0, content_block = b })
+  end
+  local function delta(text)
+    return stream({ type = "content_block_delta", index = 0, delta = { type = "text_delta", text = text } })
+  end
+  local function call(name)
+    return { type = "assistant", message = { content = { { type = "tool_use", name = name, input = { file_path = "secret.lua" } } } } }
+  end
+  local results = { type = "user", message = { content = { { type = "tool_result", content = "secret" } } } }
+  local reply = '{"type":"plan","summary":"x"}'
+  local seen, final, err, doing = parse("claude", {
+    { type = "system", subtype = "init" },
+    block({ type = "thinking", thinking = "" }),
+    block({ type = "tool_use", name = "Read" }),
+    stream({ type = "content_block_delta", index = 0, delta = { type = "input_json_delta", partial_json = '{"type":"plan"' } }),
+    call("Read"),
+    results,
+    block({ type = "text", text = "" }),
+    delta("I'll look at the tests."),
+    claude_text("I'll look at the tests."),
+    call("Grep"),
+    results,
+    block({ type = "text", text = "" }),
+    delta('{"ty'),
+    delta('pe":"pl'),
+    delta('an","summary":"x"}'),
+    claude_text(reply),
+    { type = "result", result = reply },
+  })
+  T.eq({ { "I'll look at the tests." }, reply }, { seen, final, err })
+  T.eq({ "-", "read", "read", "-", "-", "search", "-", "-", "reply:plan" }, doing, "narration is not taken for the reply")
+
+  local function item(event, it)
+    return { type = event, item = it }
+  end
+  _, _, _, doing = parse("codex", {
+    { type = "turn.started" },
+    item("item.completed", { type = "reasoning", text = "hm" }),
+    item("item.started", { type = "command_execution", command = "/bin/zsh -lc 'rg -n add src'" }),
+    item("item.completed", { type = "command_execution", command = "/bin/zsh -lc 'rg -n add src'" }),
+    item("item.started", { type = "command_execution", command = "cat calc.lua" }),
+    item("item.started", { type = "command_execution", command = "make test" }),
+    item("item.completed", { type = "web_search", query = "lua" }),
+    item("item.started", { type = "mcp_tool_call", tool = "lookup" }),
+    item("item.updated", { type = "todo_list", items = {} }),
+    codex_text(reply),
+  })
+  T.eq({ "search", "search", "-", "read", "run", "web", "-", "tool" }, doing)
+end)
+
+T.test("cli: a running agent updates the activity, and a cancelled one does not", function()
+  H.fixture()
+  use_cli("slow") -- greps, and then hangs
+  sherpa.start("fix calc")
+  local s = H.session()
+  local a = s.busy.activity
+  local activity = require("sherpa.activity")
+  T.eq("Working on the plan", activity.current(a, 0))
+  T.wait(function()
+    return activity.current(a, 1e9) == "Searching the project"
+  end, "the tool call to show", 5000)
+  T.eq(nil, H.log():find("Searching", 1, true), "it is not part of the log")
+  T.eq(nil, vim.inspect(s.transcript):find("Searching", 1, true), "and is not sent to the agent")
+  s:cancel()
 end)
 
 T.test("cli: leaving Neovim kills a running agent", function()
