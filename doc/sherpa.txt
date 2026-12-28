@@ -182,10 +182,13 @@ Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 Both sections are read-only. Select, yank and search as usual: a line that wraps
 is one line of text. After an operator j and k take whole lines.
 
-The log follows new output while its cursor is on the last line and nothing is
-selected in it. Updates never move a selection. When you have
-scrolled back, new output does not move your view and the title shows that
-there is more below. Resize the sidebar like any window; the width is kept.
+Every new Agent message is shown when it arrives, wherever Comms is scrolled to
+and also with the cursor in it: all of it if it fits, or else its end. The focus
+stays where it is. While you select, yank, search or type a command in Comms the
+message waits until you are done. Other entries are followed only while the
+cursor is on the last line. When you have scrolled back they do not move your
+view, and the title shows that there is more below. The loading bar and the
+clock in Status never move it. Resize the sidebar like any window; the width is kept.
 The heights go back to 60 and 40 percent whenever the size changes and keep your
 place in the log. When the Overview is too short for its content it lists only the
 tasks around the current one and drops its blank rows. A plan that waits for

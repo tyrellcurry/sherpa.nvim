@@ -503,7 +503,7 @@ T.test("activity: full history scrolls, updates keep the reader's place", functi
   vim.cmd("normal! zt")
   vim.cmd("doautocmd CursorMoved")
   local view = vim.fn.winsaveview()
-  s:log("agent", "something new")
+  s:log("user", "something new")
   s:log("warn", "careful")
   s:refresh()
   local now = vim.fn.winsaveview()
@@ -523,15 +523,20 @@ T.test("activity: full history scrolls, updates keep the reader's place", functi
   T.eq(panel.log_win, api.nvim_get_current_win(), "and the focus")
 
   keys("q")
-  s:log("agent", "more while reading the code")
+  s:log("user", "more while reading the code")
   T.eq(view.lnum, api.nvim_win_get_cursor(panel.log_win)[1], "the place is kept after leaving the window too")
 
   sherpa.activity()
   keys("G")
   vim.cmd("doautocmd CursorMoved")
   T.eq(false, panel.unseen, "going to the end resumes following")
-  s:log("agent", "latest")
+  s:log("user", "latest")
   T.eq(api.nvim_buf_line_count(panel.log_buf), api.nvim_win_get_cursor(panel.log_win)[1])
+
+  keys("gg")
+  s:log("agent", "an answer")
+  T.eq(api.nvim_buf_line_count(panel.log_buf), api.nvim_win_get_cursor(panel.log_win)[1], "an Agent message is always shown")
+  T.eq({ false, panel.log_win }, { panel.unseen, api.nvim_get_current_win() })
 end)
 
 T.test("activity: step headers, spacing and dividers", function()

@@ -26,6 +26,7 @@ M.tall = false -- whether the blank row of Comms makes room for the text, see M.
 M.meta = {} -- log line number -> { file = ... }
 M.drawn = {} -- log line number -> how the line is painted, see paint_line
 M.unseen = false
+M.owed = false -- whether an Agent message waits to be shown, see M.log
 
 local ICON = { done = "✓", active = "▶", pending = "○" }
 local LOG_HL = {
@@ -61,6 +62,17 @@ end
 
 local function valid_win(w)
   return w and vim.api.nvim_win_is_valid(w)
+end
+
+--- True while text is selected, or an operator, a search or a command waits for the rest of it.
+local function selecting()
+  local mode = vim.api.nvim_get_mode().mode
+  return mode:find("^[vV\22]") ~= nil or mode:find("^no") ~= nil or (mode == "c" and vim.fn.getcmdtype():find("[/?:]") ~= nil)
+end
+
+--- True while that goes on in Comms, where a cursor that moves would change its outcome.
+local function occupied()
+  return vim.api.nvim_get_current_win() == M.log_win and selecting()
 end
 
 local function is_bottom()
@@ -380,13 +392,16 @@ function M.open()
       M.cursor_moved()
     end,
   })
-  -- What changed in the Overview while text in it was being selected.
+  -- What changed in the Overview, and what the agent said, while text was being selected.
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = group,
     pattern = "*:n",
     callback = vim.schedule_wrap(function()
       if M.held and M.last then
         M.render(M.last)
+      end
+      if M.owed and not occupied() then
+        M.to_tail()
       end
     end),
   })
@@ -462,7 +477,7 @@ function M.close()
     return valid_win(w) and nav.is_sherpa_buf(vim.api.nvim_win_get_buf(w))
   end, { M.plan_win or -1, M.log_win or -1 }))
   M.plan_win, M.log_win, M.view = nil, nil, nil
-  M.tops, M.pushed, M.held, M.tall = {}, {}, nil, false
+  M.tops, M.pushed, M.held, M.tall, M.owed = {}, {}, nil, false, false
 end
 
 --- The session ended: close every Sherpa window in every tab (the sidebar, copies of
@@ -520,7 +535,7 @@ function M.reset()
   end
   M.meta, M.drawn = {}, {}
   M.tops, M.pushed, M.tall = {}, {}, false
-  M.unseen = false
+  M.unseen, M.owed = false, false
   M.last = nil
   M.paint()
 end
@@ -533,15 +548,9 @@ function M.at_tail()
   return vim.api.nvim_win_get_cursor(M.log_win)[1] >= vim.api.nvim_buf_line_count(M.log_buf)
 end
 
---- True while text is selected, or an operator or a search waits for the rest of it.
-local function selecting()
-  local mode = vim.api.nvim_get_mode().mode
-  return mode:find("^[vV\22]") ~= nil or mode:find("^no") ~= nil or (mode == "c" and vim.fn.getcmdtype():find("[/?]") ~= nil)
-end
-
 --- True when new output may move the log: at its end, and with nothing selected in it.
 function M.following()
-  return M.at_tail() and not (vim.api.nvim_get_current_win() == M.log_win and selecting())
+  return M.at_tail() and not occupied()
 end
 
 --- How a log line is wrapped.
@@ -569,15 +578,18 @@ function M.to_tail()
     until top == 1 or room <= 0
     local at = vim.api.nvim_win_get_cursor(M.log_win)
     local col = at[1] == last and at[2] or 0
-    if top == last and skip > 0 then
-      -- The line is taller than the window: only its end is in view.
-      col = math.max(col, log_rows(last)[skip + 1 + gap][1])
+    if top == last then
+      -- Only the end of this line is in view. The blank row covers one more row of it, and
+      -- a cursor on that one would scroll the end back out.
+      local rows = log_rows(last)
+      col = math.max(col, rows[math.min(#rows, skip + 1 + gap)][1])
     end
     vim.api.nvim_win_call(M.log_win, function()
       vim.fn.winrestview({ lnum = last, col = col, topline = top, skipcol = skip * M.text_width })
     end)
     M.settle(M.log_win, true)
   end
+  M.owed = false
   if M.unseen then
     M.unseen = false
     M.paint()
@@ -642,8 +654,9 @@ function M.layout()
   end
 end
 
---- Append an entry to the Comms log. The view only moves when it was already at
---- the end: a reader who scrolled back keeps their place.
+--- Append an entry to the Comms log. What the agent says is always shown: all of it if it
+--- fits, or else its end. It waits for a selection in Comms to end. For any other entry the
+--- view only moves when it was already at the end: a reader who scrolled back keeps their place.
 function M.log(kind, text, meta)
   ensure_bufs()
   M.layout()
@@ -657,7 +670,8 @@ function M.log(kind, text, meta)
   -- The first line stays empty: it is the one under the blank row.
   local empty = count == 1
   local start = count
-  local follow = M.following()
+  M.owed = M.owed or kind == "agent"
+  local follow = M.following() or (M.owed and not occupied())
 
   local lines = {}
   local function add(line, drawn, about)

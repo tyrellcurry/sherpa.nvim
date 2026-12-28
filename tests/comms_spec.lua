@@ -327,7 +327,7 @@ T.test("loading: gone however the turn ends", function()
   gone("hidden in between")
 end)
 
-T.test("loading: stays in view at the end, and never moves a reader who scrolled back", function()
+T.test("loading: stays in view at the end, and only the answer moves a reader who scrolled back", function()
   H.fixture()
   screen()
   local s = H.to_change({ plan = { H.plan }, step = { H.fix }, ask = { { delay = 700, response = { type = "answer", text = "because" } } } })
@@ -364,8 +364,10 @@ T.test("loading: stays in view at the end, and never moves a reader who scrolled
   for _, r in ipairs(shown) do
     T.ok(not is_bar(r), "it is below what the reader sees")
   end
-  H.idle()
+  panel.stop_timer()
   same("when it goes away")
+  H.idle()
+  T.eq("  because", last_row(), "the answer is shown")
 end)
 
 T.test("loading: says what goes on now, on one row at every width", function()

@@ -243,6 +243,9 @@ T.test("reader: updates leave the cursor and a selection where they are", functi
         return rows[1]:find("new below (G)", 1, true)
       end)
       t.keys("<Esc>")
+      t.see("the answer, as soon as the selection is over", function(rows)
+        return tui.find(rows, "the answer") and not rows[1]:find("new below", 1, true)
+      end)
     end
     -- An operator that waits for its motion.
     t.keys("G0wy")
@@ -250,6 +253,8 @@ T.test("reader: updates leave the cursor and a selection where they are", functi
     t.lua("S:log('agent', 'more')")
     T.eq({ before[1], before[2] }, { t.lua("return vim.fn.line('.')"), t.lua("return vim.fn.col('.') - 1") })
     t.keys("<Esc>")
+    vim.wait(40)
+    T.eq(t.lua("return vim.fn.line('$')"), t.lua("return vim.fn.line('.')"), "it is shown when the operator is given up")
 
     -- Without new text the column stays too.
     t.keys("G0ww")
@@ -259,6 +264,157 @@ T.test("reader: updates leave the cursor and a selection where they are", functi
     -- And in normal mode the end of the log is still followed.
     t.lua("S:log('agent', 'the end')")
     T.eq(t.lua("return vim.fn.line('$')"), t.lua("return vim.fn.line('.')"))
+  end)
+end)
+
+-- New Agent messages --------------------------------------------------------------------------
+
+local sent = 0
+
+--- Log an Agent message of `n` numbered words, and check that Comms shows all of it, or as
+--- much of its end as there is room for.
+--- @return boolean cut whether it is too long
+local function arrives(t, n, sep, when)
+  sent = sent + 1 -- in every word, to tell this message from the ones before it
+  local id = "m" .. sent .. "w"
+  local room, need = unpack(t.lua([[
+    local id, n, sep, words = ...
+    for i = 1, n do words[i] = id .. i .. '.' end
+    local win = vim.api.nvim_get_current_win
+    local before = { win(), vim.api.nvim_get_mode().mode, vim.api.nvim_win_call(CODE_WIN, vim.fn.winsaveview) }
+    S:log('agent', table.concat(words, sep))
+    SAME = vim.deep_equal(before, { win(), vim.api.nvim_get_mode().mode, vim.api.nvim_win_call(CODE_WIN, vim.fn.winsaveview) })
+    -- The rows of the message as Neovim counts them, with the name above it.
+    local last = vim.api.nvim_buf_line_count(P.log_buf)
+    local from = last
+    while vim.fn.getbufline(P.log_buf, from)[1] ~= 'Agent' do from = from - 1 end
+    local rows = vim.api.nvim_win_text_height(P.log_win, { start_row = from - 1, end_row = last - 1 }).all
+    return { vim.api.nvim_win_get_height(P.log_win) - 3, rows } -- without the title and two blank rows
+  ]], id, n, sep, {}))
+  T.ok(t.lua("return SAME"), "the focus, the mode and the code window stay, " .. when)
+
+  local function check()
+    local rows, seen = {}, {}
+    for i, row in ipairs(t.rows()) do
+      rows[i] = vim.trim((row:gsub("^┃", "")))
+    end
+    local first
+    for i = 3, room + 2 do
+      for w in rows[i]:gmatch(id .. "(%d+)%.") do
+        seen[#seen + 1] = tonumber(w)
+        first = first or i
+      end
+    end
+    T.eq(n, seen[#seen], "the end is in view")
+    for i = 2, #seen do
+      T.eq(seen[i - 1] + 1, seen[i], "nothing is left out")
+    end
+    T.eq({ "", "" }, { rows[2], rows[room + 3] }, "the blank rows stay")
+    if need <= room then
+      T.eq({ 1, "Agent" }, { seen[1], rows[first - 1] }, "all of it is in view, with the name")
+    else
+      -- With one row too few only the name is left out.
+      T.ok(seen[1] > 1 or need == room + 1, "no more than its end fits")
+      T.ok(first == 3 and rows[room + 2] ~= "", "its end fills Comms")
+    end
+  end
+  local ok, err
+  vim.wait(1000, function()
+    ok, err = pcall(check)
+    return ok
+  end, 5)
+  T.ok(ok, string.format("%s, %d words: %s\n%s", when, n, err, t.screen()))
+  return need > room
+end
+
+T.test("reader: a new Agent message is always shown, whole if it fits and else its end", function()
+  for _, size in ipairs({ { 40, 56 }, { 40, 24 }, { 24, 56 }, { 18, 30 } }) do
+    with({ lines = size[1] }, function(t)
+      t.lua("CODE_WIN = require('sherpa.nav').editor_win() vim.api.nvim_win_set_width(P.log_win, ...)", size[2])
+      vim.wait(40)
+      T.eq(size[2], t.lua("return vim.api.nvim_win_get_width(P.log_win)"))
+      fill(t, 6)
+      local places = {
+        { "from the code, Comms at its end", "", false },
+        { "from the code, Comms scrolled up", "gg", false },
+        { "in Comms, scrolled up", "gg5j", true },
+        { "in Comms, in the middle of a message", "Gkkkk", true },
+        { "in Comms, at its end", "G", true },
+      }
+      local cut, whole = 0, 0
+      for _, n in ipairs({ 1, 40, 60, 83, 93, 130, 200, 260 }) do
+        for i, place in ipairs(places) do
+          focus(t)
+          t.keys(place[2] == "" and "G" or place[2])
+          if not place[3] then
+            t.lua("vim.api.nvim_set_current_win(CODE_WIN)")
+          end
+          -- One wrapped paragraph, and several short lines.
+          local long = arrives(t, n, (n + i) % 2 == 0 and " " or i % 2 == 0 and "\n" or " and ", string.format("%dx%d %s", size[1], size[2], place[1]))
+          cut, whole = cut + (long and 1 or 0), whole + (long and 0 or 1)
+        end
+      end
+      T.ok(cut > 0 and whole > 0, "both were tried")
+    end)
+  end
+end)
+
+T.test("reader: only a new Agent message moves Comms, not the timer or what is not a message", function()
+  with({}, function(t)
+    fill(t, 8)
+    focus(t)
+    local function still(place, when)
+      T.eq(place, t.lua(STATE), when)
+    end
+    t.keys("gg12j")
+    local place = t.lua(STATE)
+    t.lua("S:log('user', 'mine') S:log('warn', 'careful') S:refresh()")
+    still(place, "other entries")
+    t.lua("S:ask('why?')")
+    vim.wait(200)
+    still(place, "the loading bar")
+    t.lua("S:refresh()")
+    still(place, "a refresh")
+    t.see("the answer", function(rows)
+      return tui.find(rows, "the answer")
+    end)
+    T.eq(t.lua("return P.log_win"), t.lua("return vim.api.nvim_get_current_win()"))
+
+    -- Once it was shown, the reader is free to go. Nothing takes them back to it.
+    local tick = "P.last.busy = { kind = 'ask', started = vim.uv.now(), activity = require('sherpa.activity').new('ask') } P.render(P.last)"
+    t.lua(tick)
+    t.keys("10k")
+    place = t.lua(STATE)
+    vim.wait(1300) -- the seconds in Status count too
+    still(place, "after the timer")
+    t.lua("P.last.busy = nil P.stop_timer() P.render(P.last)")
+    still(place, "after the turn")
+    t.keys("5k")
+    local lines = t.lua("return table.concat(vim.fn.getline('.', vim.fn.line('.') + 1), '\\n') .. '\\n'")
+    t.keys("yj")
+    T.eq(lines, t.lua("return vim.fn.getreg('\"')"), "copying works as before")
+  end)
+end)
+
+T.test("reader: a message waits for a selection, a search or a command in Comms to end", function()
+  with({}, function(t)
+    fill(t, 8)
+    focus(t)
+    for what, keys in pairs({ ["a yank"] = { "ggjVjj", "y" }, ["a search"] = { "ggj/Message", "<CR>" }, ["a range"] = { "ggj:.,.+1y", "<CR>" } }) do
+      t.keys(keys[1])
+      local place = t.lua(STATE)
+      t.lua("S:log('agent', 'late news')")
+      local now = t.lua(STATE)
+      T.eq({ place[1], place[3], place[5], place[6] }, { now[1], now[3], now[5], now[6] }, what)
+      t.keys(keys[2])
+      t.see("the message after " .. what, function(rows)
+        return tui.find(rows, "late news")
+      end)
+      T.eq(t.lua("return vim.fn.line('$')"), t.lua("return vim.fn.line('.')"))
+      if what == "a range" then
+        T.eq(t.lua("return table.concat(vim.fn.getline(3, 4), '\\n') .. '\\n'"), t.lua("return vim.fn.getreg('\"')"), what)
+      end
+    end
   end)
 end)
 

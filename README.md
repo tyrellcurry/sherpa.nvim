@@ -319,10 +319,16 @@ so a yank has the reply as it was written, without breaks or padding in it, and 
 a path works. After an operator `j` and `k` take whole lines, so `yj` yanks two whole
 lines and not two rows.
 
-The log follows new output only while its cursor is on the last line and nothing is
-selected in it. An update never moves a selection, and the list in the Overview waits with
-its changes until a selection there is over. If you scrolled back to read something, new
-output is appended without moving your view and the title shows `new below (G)`; go to the end to follow again.
+Every new Agent message is shown when it arrives, wherever Comms is scrolled to and also when
+your cursor is in it: the whole message if it fits, or else its end. The focus stays where it
+is. After that you can scroll back and read on; the loading bar and the clock in Status never
+move your view. While you select, yank, search or type a command in Comms, a new message
+waits until you are done, and the title shows `new below (G)`.
+
+Other entries, such as your own and warnings, are followed only while the cursor is on the last
+line. If you scrolled back they are added without moving your view, with the same note in the
+title; go to the end to follow again. The list in the Overview also waits with its changes
+until a selection there is over.
 
 Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The text adapts
 to the width, and the width is remembered when you hide and show the sidebar. The
@@ -512,7 +518,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 153 tests, isolated Neovim, no network, no agent
+make test                       # 156 tests, isolated Neovim, no network, no agent
 make test-vanilla               # only the check that Sherpa works as the only plugin
 make test FILTER=safety         # only tests whose name contains "safety"
 SPEC=sidebar make test          # only tests/sidebar_spec.lua
