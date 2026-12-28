@@ -82,12 +82,14 @@ SIDEBAR                                                      *sherpa-sidebar*
 
 A full height split on the right made of two ordinary windows. From the top:
 
-    Comms               the scrollable conversation, all the height that is left
-    Status              at the very bottom, as high as its content: the live
-                        state in the title, for example
-                        "Status  ● planning (22s)", and the step you are on
-    Planned Tasks       the whole scope as short numbered tasks
-    Sherpa Commands     the keys that apply right now
+    Comms               the scrollable conversation, the upper 60 percent
+    Overview            the lower 40 percent, whatever is in it:
+      Planned Tasks     the whole scope as short numbered tasks
+      Sherpa Commands   the keys that apply right now
+      Status            the live state, always at the bottom, in a rule
+                        like the titles: "─ Status  ● planning (22s) ───"
+
+The row under each title is always blank, also when the text below it scrolls.
 
 While a proposed plan waits for you, the tasks start with
 "○ 0. Plan, waiting for your approval". It goes away when you accept the plan or
@@ -105,13 +107,16 @@ review finds issues the session pauses, and |:Sherpa| accept asks for a fix.
 Comms is dialogue only: what you and the agent say, decisions, proposals and
 errors. Tool calls such as file reads, searches and commands are left out by
 event type for every provider, and so are messages that only announce them. The
-Status title says what the agent is busy with. A new goal is acknowledged at
+Status row says what the agent is busy with. A new goal is acknowledged at
 once by Sherpa itself, without an agent call. Every action and turn ends with one
 short message, which says "not applied yet" or "Applied". What to do next is in
-Status only.
+the Overview only.
 
-Three moving dots under the last message mean that the agent works. They are
-never part of the log and go away when the turn or the session ends.
+A moving bar under the last message means that the agent works. Next to it is
+what it does right now, taken from the events of the CLI, for example "Reading
+project files", "Drafting plan" or "Reviewing changes". The bar is not a
+percentage. It is never part of the log and goes away when the turn or the
+session ends.
 
 Text the agent puts in backticks is drawn as code, and fenced blocks as code
 blocks, without the backticks. Unmatched and escaped backticks stay visible.
@@ -133,10 +138,11 @@ Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 The log follows new output while its cursor is on the last line. When you have
 scrolled back, new output does not move your view and the title shows that
 there is more below. Resize the sidebar like any window; the width is kept.
-The heights follow the content and the terminal and keep your place in the log.
-Status takes at most half. When it needs more it lists only the tasks around the
-current one and drops its blank rows. A plan that waits for approval is always
-listed whole, in up to two thirds, and scrolls when it is longer than that.
+The heights go back to 60 and 40 percent whenever the size changes and keep your
+place in the log. When the Overview is too short for its content it lists only the
+tasks around the current one and drops its blank rows. A plan that waits for
+approval is always listed whole: it scrolls, with the commands and Status pinned
+below it.
 
 ==============================================================================
 EDIT MODE                                                       *sherpa-edit*
@@ -192,7 +198,8 @@ HIGHLIGHTS                                                *sherpa-highlights*
 Links to your colorscheme, all overridable:
 SherpaAdd, SherpaDelete, SherpaAddSign, SherpaDeleteSign, SherpaHint,
 SherpaTitle, SherpaStep, SherpaDivider, SherpaUser,
-SherpaAgent, SherpaAgentName, SherpaOk, SherpaBusy, SherpaWaiting.
+SherpaAgent, SherpaAgentName, SherpaOk, SherpaBusy, SherpaWaiting,
+SherpaLoading, SherpaLoadingMuted.
 
 Code in Comms, from Special and Normal of your colorscheme:
 SherpaCode, SherpaCodeBlock.

@@ -1,6 +1,28 @@
-# sherpa.nvim
+<p align="center">
+  <img src="assets/sherpa.png" alt="Pixel art of two hikers under a windblown tree, looking at a sunset over the mountains, with the name sherpa.nvim" width="820">
+</p>
 
-Interactive AI pairing for Neovim, one reviewed change at a time.
+<h1 align="center">sherpa.nvim</h1>
+
+<p align="center">
+  <strong>Interactive AI pairing for Neovim, one reviewed change at a time.</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Neovim-0.10%2B-57A143?style=flat-square&logo=neovim&logoColor=white" alt="Neovim 0.10 or newer">
+  <img src="https://img.shields.io/badge/Made%20with-Lua-2C2D72?style=flat-square&logo=lua&logoColor=white" alt="Made with Lua">
+  <img src="https://img.shields.io/badge/Status-prototype-FE6F6F?style=flat-square" alt="Status: prototype">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-trial">Quick trial</a> ·
+  <a href="#commands-and-mappings">Commands</a> ·
+  <a href="#the-sidebar">The sidebar</a> ·
+  <a href="#how-a-session-works">How it works</a>
+</p>
+
+---
 
 Sherpa drives a local agent CLI (Claude Code or Codex) in read-only mode. The agent
 plans, asks you before meaningful engineering choices, and proposes exactly one
@@ -60,10 +82,10 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
 1. Open Neovim in a project (the working directory is the session root).
 2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter. The agent answers
    right away that it is working on a plan.
-3. The Sherpa sidebar opens on the right: the scrollable Comms panel, and at the very
-   bottom Status with the planned tasks and the commands that apply. Your code keeps
-   the left side and your cursor stays where it was. Three moving dots under the last
-   message mean that the agent is working.
+3. The Sherpa sidebar opens on the right: the scrollable Comms panel, and below
+   it the Overview with the planned tasks, the commands that apply and the live Status.
+   Your code keeps the left side and your cursor stays where it was. A moving bar under
+   the last message means that the agent is working, and says what it is doing.
 4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
    number, or `c` to type your own answer.
 5. Review the plan, then `<leader>aa` to accept it (or `<leader>ar` to revise it).
@@ -133,19 +155,24 @@ top down:
 
 - **Comms**: the conversation between `You` and the `Agent`: goals, plans, questions,
   answers, decisions, proposals and errors. Each task starts with a header and a thin
-  rule. It scrolls, and it gets all the height that Status does not need.
-- **Status**: at the very bottom, as high as its content. The live state is in the
-  title itself, for example `Status  ● planning (22s)` while the agent works or
-  `Status  ■ waiting for you: review the plan` when it is your turn. Under it is the
-  step you are on. All guidance on what to do next is here and not in Comms.
-- **Planned Tasks**: the whole scope as short numbered tasks, with `✓` for done, `▶`
-  for the current one and `○` for the rest.
-- **Sherpa Commands**: the keys that apply right now.
+  rule. It scrolls, and it has the upper 60 percent of the height.
+- **Overview**: the lower 40 percent, whatever is in it. All guidance on what to do next
+  is here and not in Comms:
+  - **Planned Tasks**: the whole scope as short numbered tasks, with `✓` for done, `▶`
+    for the current one and `○` for the rest, and the step you are on.
+  - **Sherpa Commands**: the keys that apply right now.
+  - **Status**: always at the bottom, in a rule like the ones of the titles, for example `Status  ● planning (22s)` while the agent works or `Status  ■ waiting for you: review the plan` when it is your turn.
+    A stale proposal, a refused Nuke, edit mode and explore mode are noted
+    right above it.
 
-While the agent works, dots move under the last message:
+The row under each title is always blank. Text scrolls away below it and never touches
+the title.
+
+While the agent works, a bar moves under the last message, with what it is doing now:
 
 ```
 ─ Comms ────────────────────────────────────────────────
+
  You
    Goal: Move the migration banner found in Insights
    below the view heading
@@ -153,17 +180,24 @@ While the agent works, dots move under the last message:
  Agent
    Got it. Planning how to move the migration banner.
 
-   · • ·
+   ||||||||||||  Reading project files
 ```
 
-They are not part of the log: nothing is added to it, and they go away when the turn
+A group of lit ticks runs across the muted ones for as long as the turn takes. It is not a
+percentage. The text comes from the events of the agent CLI: reading, searching, running a
+command, or drafting the reply, and between those what the turn is for, such as
+"Working on the plan" or "Reviewing changes". It has no file names or commands in it, and
+stays for about a second at least so that you can read it.
+
+The bar is not part of the log: nothing is added to it, and it goes away when the turn
 ends, fails or is cancelled, and when the session ends. If you scrolled back, your view
-does not move for them.
+does not move for it. Define `SherpaLoading` and `SherpaLoadingMuted` to choose its
+colors; they are `Title` and `NonText` of your theme.
 
 While a proposed plan waits for you, the list starts with task 0:
 
 ```
-─ Status  ■ waiting for you: review the plan ───────────
+─ Overview ─────────────────────────────────────────────
 
   Planned Tasks
   ○ 0. Plan, waiting for your approval
@@ -174,6 +208,9 @@ While a proposed plan waits for you, the list starts with task 0:
   Sherpa Commands
   <leader>aa accept plan  <leader>ar revise
   <leader>aq ask  <leader>ax exit
+
+
+─ Status  ■ waiting for you: review the plan ───────────
 ```
 
 Every action and every turn ends with one short Agent message that says what came of
@@ -200,7 +237,7 @@ Comms is dialogue only. File reads, searches, commands and other tool calls are 
 out for every provider, by the type of the event and not by its text. So is a message
 that only announces them ("Let me check the tests."). Everything else the agent says
 is shown in full, also when it names files or code, but not twice in one turn. What the agent is busy with, and
-for how long, is in the Status title.
+for how long, is in Status.
 
 Code the agent puts in backticks is drawn as code: `` `lua/banner.lua` `` in the accent
 color of your theme on a faint fill, and fenced blocks on a fill of their own with
@@ -219,7 +256,7 @@ Task 0 goes away as soon as you accept the plan or ask for a revision of it. Com
 has the plan summary as a message and does not repeat the tasks.
 
 The section you are in has a heavy border in an accent color of your colorscheme:
-the title rule, the left edge and, with `laststatus=3`, the separator below it. It
+the title rule, the rule of Status, the left edge and, for Comms with `laststatus=3`, a line below it. It
 goes back to the normal separator color when you leave. Sherpa uses the first of
 `Title`, `Special`, `Function`, `DiagnosticInfo`, `Identifier` and `Statement` that
 looks different from your separators and your text, and picks again when you switch
@@ -240,13 +277,14 @@ and the title shows `new below (G)`; go to the end to follow again.
 
 Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The text adapts
 to the width, and the width is remembered when you hide and show the sidebar. The
-heights follow the content and the terminal, and your place in the log and the
-focused window stay as they were. Status takes at most half of the sidebar. When that
-is not enough it first lists only the tasks around the current one, then drops the
-blank rows and the details, so the state, the current task and the commands stay
-visible. A plan that waits for your approval is always listed whole: a long one takes
-up to two thirds of the sidebar, and if that is not enough it goes below the commands
-and scrolls.
+heights are put back to 60 and 40 percent whenever the size changes, and your place in the
+log and the focused window stay as they were. The content adapts to the Overview and not
+the other way round. When it does not fit, the list shows only the tasks around the
+current one, then the blank rows and the headings go, so the current task, the commands
+and Status stay visible. A plan that waits for your approval is always listed whole: a
+long one scrolls, with the commands and Status pinned below it. A very short terminal
+gives the Overview a few more rows, and drops the space around Status and the blank row
+under the title.
 `panel = { position = "bottom" }` brings back the older layout under the code.
 
 ## How a session works
@@ -391,7 +429,7 @@ require("sherpa").setup({
       format = "claude",   -- "claude" stream-json, "codex" JSONL, or "text"
       cmd = {
         "claude", "-p", "--output-format", "stream-json", "--verbose",
-        "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
+        "--include-partial-messages", "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
         "--safe-mode", "--no-session-persistence", "--model", "claude-fable-5-2",
       },
     },
@@ -414,8 +452,9 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 114 tests, isolated Neovim, no network, no agent
+make test                       # 121 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
+SPEC=sidebar make test          # only tests/sidebar_spec.lua
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
 make smoke-codex                # real codex CLI on a temporary fixture (uses tokens)
 ```
@@ -446,6 +485,10 @@ The test run ignores your Neovim config and uses temporary XDG directories.
   already draws differently for the current window.
 - Which agent messages only announce a tool call is judged by their English wording. If
   in doubt the message is shown.
+- What the loading bar says depends on what the CLI reports. Codex does not say when it
+  starts to write its reply, and a custom `claude` command needs
+  `--include-partial-messages` for that.
+- A second window that shows the Overview has no Status row and no blank row that stays.
 - Comms is wrapped for the sidebar window. In a second window that shows it at another
   width, long lines can have gaps in them.
 - That tasks are grouped by area is up to the agent. Sherpa only merges test tasks and
