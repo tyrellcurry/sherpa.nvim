@@ -58,8 +58,9 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
 ## Quick trial
 
 1. Open Neovim in a project (the working directory is the session root).
-2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter.
-3. The Sherpa sidebar opens on the right: the scrollable Agent log on the top
+2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter. The agent answers
+   right away that it is working on a plan.
+3. The Sherpa sidebar opens on the right: the scrollable Comms panel on the top
    half, and under it Status with the planned tasks and the commands that apply.
    Your code keeps the left side and your cursor stays where it was.
 4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
@@ -100,7 +101,7 @@ Commands without a default key:
 
 | Command                         | Action                                                    |
 | ------------------------------- | --------------------------------------------------------- |
-| `:Sherpa activity`              | Move into the Agent log, or back to the code              |
+| `:Sherpa activity`              | Move into the Comms panel, or back to the code            |
 | `:Sherpa panel`                 | Show or hide the sidebar                                  |
 | `:Sherpa next`                  | Continue after a pause, or regenerate a stale change      |
 | `:Sherpa decide [n]`            | Answer the pending decision                               |
@@ -128,16 +129,16 @@ completion setup is untouched everywhere else.
 The sidebar is two ordinary windows in a full height split on the right. From the
 top down:
 
-- **Agent**: the whole conversation and every tool call, with a header and a thin
-  rule for the plan and for each step. It scrolls, and it gets the top half of the
-  sidebar.
+- **Comms**: the conversation between `You` and the `Agent`: goals, plans, questions,
+  answers, decisions, proposals and errors. Each step starts with a header and a thin
+  rule. It scrolls, and it gets the top half of the sidebar.
 - **Status**: the live state is in the title itself, for example
   `Status  ● planning (22s)` while the agent works or
   `Status  ■ waiting for you: review the plan` when it is your turn. Under it is the
   step you are on.
 - **Planned Tasks**: the numbered steps of the plan, with `✓` for done, `▶` for the
   current one and `○` for the rest.
-- **Possible Commands**: the keys that apply right now.
+- **Sherpa Commands**: the keys that apply right now.
 
 While a proposed plan waits for you, the list starts with task 0:
 
@@ -149,13 +150,31 @@ While a proposed plan waits for you, the list starts with task 0:
   ○ 1. Create the greet module
   ○ 2. Add a farewell function
 
-  Possible Commands
+  Sherpa Commands
   <leader>aa accept plan  <leader>ar revise
   <leader>aq ask  <leader>ax exit
 ```
 
-Task 0 goes away as soon as you accept the plan or ask for a revision of it. The log
-shows the plan summary and does not repeat the tasks.
+Comms is dialogue only. File reads, searches, commands and other tool calls are left
+out for every provider, by the type of the event and not by its text. So is a message
+that only announces them ("Let me check the tests."). Everything else the agent says
+is shown in full, also when it names files or code. What the agent is busy with, and
+for how long, is in the Status title.
+
+Code the agent puts in backticks is drawn as code: `` `lua/banner.lua` `` in the accent
+color of your theme on a faint fill, and fenced blocks on a fill of their own with
+their indentation kept. The backticks themselves are hidden. Backticks without a
+partner and escaped ones stay as they are, and so does everything you type. The agent
+still gets the raw text in later turns. Define `SherpaCode` or `SherpaCodeBlock` to
+choose the look yourself.
+
+A new goal is acknowledged at once, for example "Got it. Working on a plan for the
+migration banner move." Sherpa writes that line itself from the wording of the goal,
+without an agent call, and says only "Got it. Working on a plan." when the goal has no
+short name. The agent always gets the goal exactly as you typed it.
+
+Task 0 goes away as soon as you accept the plan or ask for a revision of it. Comms
+has the plan summary as a message and does not repeat the tasks.
 
 The section you are in has a heavy border in an accent color of your colorscheme:
 the title rule, the left edge and, with `laststatus=3`, the separator below it. It
@@ -169,8 +188,8 @@ global options and your code windows are not touched.
 Focus and scrolling work the way windows always do: `<C-w>l`, your own window
 mappings, the mouse, or `:Sherpa activity`. Inside the log, scroll with any normal
 motion; long replies wrap. `q`, or `:Sherpa activity` again, takes you back to
-where you came from. `<CR>` on a line that names a file opens that file on the code
-side.
+where you came from. `<CR>` on the line that says where a change is waiting opens that
+file on the code side.
 
 The log follows new output only while its cursor is on the last line. If you
 scrolled back to read something, new output is appended without moving your view
@@ -200,7 +219,7 @@ of the sidebar, and if that is not enough it goes below the commands and scrolls
 - **Explicit pause before applying.** The inline diff is drawn with extmarks. The
   buffer text is identical to what it was until you accept.
 - **Ask.** Questions carry the file, the line or selection, and the change under
-  review. Answers go to the Agent log and into the shared conversation, so
+  review. Answers go to Comms and into the shared conversation, so
   follow-up questions and later changes see them.
 - **Edit mode.** `<leader>ae` puts the proposal into the real buffer, in the window
   and at the cursor position you are already at. There is no split and no scratch
@@ -210,13 +229,17 @@ of the sidebar, and if that is not enough it goes below the commands and scrolls
   orange fill, updated as you type. Press `<leader>ae` again to finish: the buffer
   goes back to what it was, the preview shows your version, and the agent reviews
   it. The review is feedback only. Applying it still takes `<leader>aa`.
-- **Exit.** `<leader>ax` opens a dialog that says what would be lost. Cancel is
-  selected first and is what `<Esc>` does. Exit ends the session and keeps every
-  accepted change. Nuke ends it and takes the accepted changes back out. Both close
-  the sidebar, its copies in other splits and tabs, and any open Sherpa prompt, and
-  put the cursor back in the code window you came from. Cancel and a refused Nuke
-  leave everything as it is. After the end, `:Sherpa` starts a new session and
-  `:Sherpa panel` shows the log of the last one.
+- **Exit.** `<leader>ax` opens a dialog that says what would be lost, with three
+  choices: Cancel, Exit and Nuke. It starts on Cancel. `j`/`k` or Up/Down move the
+  highlighted row, `<CR>` confirms it and `<Esc>` cancels. There are no shortcuts for
+  the choices, and leaving the dialog in any other way cancels too. The row has the
+  selection color of your theme (`PmenuSel` or `Visual`), or reversed colors if those
+  are too close to the background. Define `SherpaSelection` to choose it yourself.
+  Exit ends the session and keeps every accepted change. Nuke ends it and takes the
+  accepted changes back out. Both close the sidebar, its copies in other splits and
+  tabs, and any open Sherpa prompt, and put the cursor back in the code window you came
+  from. Cancel and a refused Nuke leave everything as it is. After the end, `:Sherpa`
+  starts a new session and `:Sherpa panel` shows the log of the last one.
 - **Follow and explore.** With follow mode on, a new change is shown in your editor
   window only if you have not moved since you asked for it. If you moved, switched
   windows, or are not in normal mode, nothing moves and you get a notification;
@@ -335,7 +358,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 83 tests, isolated Neovim, no network, no agent
+make test                       # 96 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
 make smoke-codex                # real codex CLI on a temporary fixture (uses tokens)
@@ -365,6 +388,10 @@ The test run ignores your Neovim config and uses temporary XDG directories.
 - The focus border has no right side, because the sidebar ends at the screen edge.
   Without `laststatus=3` the bottom side is the status line, which your colorscheme
   already draws differently for the current window.
+- Which agent messages only announce a tool call is judged by their English wording. If
+  in doubt the message is shown.
+- Backticks are the only markup drawn in Comms, and fenced code has no syntax colors.
+  Yanking from Comms copies the text without the backticks.
 - The `EDIT` badge covers the end of the first visible line of the window.
 - Read-only operation is enforced by the agent CLI flags, not by Sherpa itself.
   A custom provider command that grants write tools is not detected.

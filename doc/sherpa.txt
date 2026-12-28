@@ -43,8 +43,8 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa cancel           Kill the running agent turn.
 :Sherpa exit [keep|nuke] End the session, see |sherpa-exit|. Without an
                          argument a dialog asks first.
-:Sherpa activity         Move into the Agent log, or back to the code when
-                         you are already in it.
+:Sherpa activity         Move into the Comms panel, or back to the code
+                         when you are already in it.
 :Sherpa panel            Show or hide the sidebar.
 :Sherpa next             Continue after a pause, cancel or error, or
                          regenerate a stale change.
@@ -82,15 +82,25 @@ SIDEBAR                                                      *sherpa-sidebar*
 
 A full height split on the right made of two ordinary windows. From the top:
 
-    Agent               the scrollable log of the session, half the height
+    Comms               the scrollable conversation, half the height
     Status              the live state in the title, for example
                         "Status  ● planning (22s)", and the step you are on
     Planned Tasks       the numbered steps of the plan
-    Possible Commands   the keys that apply right now
+    Sherpa Commands   the keys that apply right now
 
 While a proposed plan waits for you, the tasks start with
 "○ 0. Proposed plan, waiting for user acceptance". It goes away when you accept
-the plan or ask for a revision. The log has the summary, not the tasks.
+the plan or ask for a revision. Comms has the summary, not the tasks.
+
+                                                        *sherpa-sidebar-comms*
+Comms is dialogue only: what you and the agent say, decisions, proposals and
+errors. Tool calls such as file reads, searches and commands are left out by
+event type for every provider, and so are messages that only announce them. The
+Status title says what the agent is busy with. A new goal is acknowledged at
+once by Sherpa itself, without an agent call.
+
+Text the agent puts in backticks is drawn as code, and fenced blocks as code
+blocks, without the backticks. Unmatched and escaped backticks stay visible.
 
                                                        *sherpa-sidebar-border*
 The section with the cursor has a heavy border in an accent color of your
@@ -103,7 +113,7 @@ local to the sidebar windows are set.
 Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 
     q       back to the window you came from
-    <CR>    open the file named on this line (Agent log)
+    <CR>    open the file of the change named on this line (Comms)
 
 The log follows new output while its cursor is on the last line. When you have
 scrolled back, new output does not move your view and the title shows that
@@ -133,10 +143,13 @@ EXIT                                                            *sherpa-exit*
 `:Sherpa exit` opens a dialog. Sessions are not saved, so the dialog says what
 is lost: plan progress, the conversation, and work that is not accepted.
 
-    Cancel   the default, also <Esc>, q and c. Nothing happens.
-    Exit     e. End the session. Accepted changes stay and are saved, except
-             in buffers that also hold unsaved edits of yours.
-    Nuke     N. End the session and take the accepted changes back out.
+    Cancel   Nothing happens.
+    Exit     End the session. Accepted changes stay and are saved, except in
+             buffers that also hold unsaved edits of yours.
+    Nuke     End the session and take the accepted changes back out.
+
+It starts on Cancel. j and k, or <Down> and <Up>, move the highlighted row, <CR>
+confirms it and <Esc> cancels. There are no shortcuts for the choices.
 
 Exit, Nuke and |:Sherpa| stop close every Sherpa window and put the cursor back
 in the code. Cancel and a refused Nuke leave them as they are. `:Sherpa panel`
@@ -163,11 +176,16 @@ HIGHLIGHTS                                                *sherpa-highlights*
 
 Links to your colorscheme, all overridable:
 SherpaAdd, SherpaDelete, SherpaAddSign, SherpaDeleteSign, SherpaHint,
-SherpaActivity, SherpaTitle, SherpaStep, SherpaDivider, SherpaUser,
+SherpaTitle, SherpaStep, SherpaDivider, SherpaUser,
 SherpaAgent, SherpaAgentName, SherpaOk, SherpaBusy, SherpaWaiting.
+
+Code in Comms, from Special and Normal of your colorscheme:
+SherpaCode, SherpaCodeBlock.
 
 Not defined by default, used when you define them:
 SherpaBorder, SherpaBorderFocus. See |sherpa-sidebar-border|.
+SherpaSelection, the selected row of the exit dialog. Otherwise PmenuSel or
+Visual, or reversed colors if those are too close to the background.
 
 Edit mode colors, orange mixed into the Normal background:
 SherpaEditSign, SherpaUserEdit, SherpaEditBadge, SherpaEditHint.
