@@ -13,44 +13,10 @@ end
 
 -- Acknowledgement ----------------------------------------------------------------
 
--- How a goal that starts with this verb is named: "the banner move". An empty noun
--- names the thing itself ("the settings page"), false keeps the verb ("to hide ...").
-local VERBS = {
-  move = "move",
-  rename = "rename",
-  refactor = "refactor",
-  fix = "fix",
-  update = "update",
-  change = "change",
-  upgrade = "upgrade",
-  rewrite = "rewrite",
-  redesign = "redesign",
-  migrate = "migration",
-  remove = "removal",
-  delete = "removal",
-  replace = "replacement",
-  convert = "conversion",
-  cleanup = "cleanup",
-  add = "",
-  create = "",
-  build = "",
-  implement = "",
-  introduce = "",
-  write = "",
-  hide = false,
-  show = false,
-  support = false,
-  improve = false,
-  simplify = false,
-  optimize = false,
-  extract = false,
-  split = false,
-  merge = false,
-  enable = false,
-  disable = false,
-  document = false,
-  test = false,
-}
+-- A goal that starts with one of these is repeated as "how to <verb> <object>".
+local VERBS = set([[move rename refactor fix update change upgrade rewrite redesign migrate remove delete replace
+  convert add create build implement introduce write hide show support improve simplify optimize extract split
+  merge enable disable document test]])
 
 local POLITE = {
   "^please%s+",
@@ -71,14 +37,17 @@ local DETERMINERS = set("the a an my our your this these")
 local ENDS = set([[to from in into on onto at for with without by so that which when where while because if
   as using via within inside under above below after before instead behind through across between up down over
   off out back away]])
+-- So do these, unless they come first: "the banner found in", but "the failing tests".
+local PARTICIPLES = set([[found located shown used called named made given seen sitting living showing appearing
+  causing failing returning coming using being having]])
 -- An object with one of these is not a plain name, so the goal is not summarized.
 local UNCLEAR = set([[it that those them everything all every each some any something things stuff of and or
   not no is are was were be the a an why how what who]])
 
 local MAX_WORDS, MAX_CHARS = 5, 40
 
---- "the migration banner move", "to hide the tool output", or nil when the goal has
---- no short name that is sure to read well.
+--- "move the migration banner", or nil when the goal has no short form that is sure to
+--- read well.
 local function goal_phrase(goal)
   local text = vim.split(vim.trim(goal), "\n", { plain = true })[1]
   local again = true
@@ -91,14 +60,16 @@ local function goal_phrase(goal)
       end
     end
   end
-  text = text:gsub("^[Cc]lean up%s", "cleanup "):gsub("^[Aa]dd support for%s", "support ")
+  text = text:gsub("^[Aa]dd support for%s", "support ")
 
-  local verb, rest = text:match("^(%a+)%s+(.+)$")
-  verb = verb and verb:lower()
-  local noun = VERBS[verb]
-  if noun == nil then
-    return nil
+  local verb, rest = text:match("^([Cc]lean up)%s+(.+)$")
+  if not verb then
+    verb, rest = text:match("^(%a+)%s+(.+)$")
+    if not verb or not VERBS[verb:lower()] then
+      return nil
+    end
   end
+  verb = verb:lower()
 
   local det
   local words = {}
@@ -107,9 +78,11 @@ local function goal_phrase(goal)
     local lower = bare:lower()
     if #words == 0 and not det and DETERMINERS[lower] then
       det = lower
-    elseif ENDS[lower] then
+    elseif ENDS[lower] or (#words > 0 and PARTICIPLES[lower]) then
       break
-    elseif UNCLEAR[lower] or not bare:find("^[%w_`\128-\255][%w_`%.%-/()\128-\255]*$") then
+    elseif UNCLEAR[lower] or lower:find("ly$") or (#words > 0 and lower:find("[^e]ed$")) then
+      return nil
+    elseif not bare:find("^[%w_`\128-\255][%w_`%.%-/()\128-\255]*$") then
       return nil
     else
       words[#words + 1] = bare
@@ -118,28 +91,20 @@ local function goal_phrase(goal)
       end
     end
   end
-  local object, last = table.concat(words, " "), (words[#words] or ""):lower()
-  if #words == 0 or #words > MAX_WORDS or #object > MAX_CHARS or last:find("ly$") then
+  local object = table.concat(words, " ")
+  if #words == 0 or #words > MAX_WORDS or #object > MAX_CHARS then
     return nil
-  end
-
-  if noun == "" then
-    return "for the " .. object
-  elseif noun and last ~= noun and not last:find("s$") then
-    return "for the " .. object .. " " .. noun
-  elseif verb == "cleanup" then
-    verb = "clean up"
   end
   if det == "my" or det == "our" or det == "your" then
     det = "the"
   end
-  return "to " .. verb .. " " .. (det and det .. " " or "") .. object
+  return verb .. " " .. (det and det .. " " or "") .. object
 end
 
 --- The editor's own reply to a new goal. It is never sent to the agent.
 function M.acknowledge(goal)
   local phrase = goal_phrase(goal)
-  return "Got it. Working on a plan" .. (phrase and " " .. phrase or "") .. "."
+  return "Got it. " .. (phrase and "Planning how to " .. phrase or "Working on a plan") .. "."
 end
 
 -- Narration ------------------------------------------------------------------------

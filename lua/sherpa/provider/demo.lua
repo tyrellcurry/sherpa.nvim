@@ -26,11 +26,8 @@ return function(request)
       delay = delay,
       response = {
         type = "plan",
-        summary = "Build a tiny greeting module in " .. FILE .. " in two reviewed changes.",
-        steps = {
-          { title = "Create the greet module", detail = "New file with a greet function" },
-          { title = "Add a farewell function", detail = "Extend the module next to greet" },
-        },
+        summary = "Build a tiny greeting module in `" .. FILE .. "`.",
+        steps = { { title = "Create greeting module", detail = "New file with greet, then farewell next to it" } },
       },
     }
   end
@@ -45,9 +42,9 @@ return function(request)
         response = {
           type = "change",
           step = 1,
-          step_complete = true,
+          step_complete = false,
           title = "Create the greet module",
-          explanation = "A new module with one function. Nothing is written until you accept.",
+          explanation = "A new module with one function.",
           file = FILE,
           create = true,
           content = note
@@ -61,10 +58,10 @@ return function(request)
         delay = delay,
         response = {
           type = "change",
-          step = 2,
+          step = 1,
           step_complete = true,
           title = "Add a farewell function",
-          explanation = "Adds M.farewell right before the module is returned.",
+          explanation = "Adds `M.farewell` right before the module is returned.",
           file = FILE,
           edits = {
             {
@@ -79,6 +76,18 @@ return function(request)
       }
     end
     return { delay = delay, response = { type = "done", summary = "The greeting module is complete." } }
+  end
+
+  if kind == "final" then
+    return {
+      delay = delay,
+      response = {
+        type = "final_review",
+        verdict = "pass",
+        summary = "`greet` and `farewell` match the chosen style.",
+        unverified = { "running the module" },
+      },
+    }
   end
 
   if kind == "ask" then

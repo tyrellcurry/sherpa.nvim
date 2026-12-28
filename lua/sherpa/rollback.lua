@@ -84,6 +84,18 @@ function M.counts(s)
   return steps, #s.change_order
 end
 
+--- Everything the session applied, as one diff per accepted change.
+function M.diff(s)
+  local out = {}
+  for _, f in ipairs(s.change_order) do
+    local rec = s.changes[f]
+    for _, st in ipairs(rec.steps) do
+      out[#out + 1] = string.format("### %s: %s\n%s", rec.rel, st.title, util.unified(st.before, st.after))
+    end
+  end
+  return table.concat(out, "\n")
+end
+
 --- Write buffers whose only unsaved text is accepted session changes.
 --- @return string[] saved, string[] left unsaved because they hold other unsaved work
 function M.save(s)

@@ -1,7 +1,11 @@
 local util = require("sherpa.util")
 local config = require("sherpa.config")
+local rollback = require("sherpa.rollback")
+local tasks = require("sherpa.tasks")
 
 local M = {}
+
+local MAX_DIFF = 40000
 
 local RULES = [[
 You are Sherpa, an AI pair programmer embedded in the user's Neovim.
@@ -10,6 +14,7 @@ Hard rules:
 - You are strictly read-only. You may read and search files in the working directory. Never create, modify or delete anything and never run commands that change state. The editor applies a change only after the user explicitly accepts it.
 - Propose exactly one logical change at a time: one file, the smallest coherent edit that moves the current plan step forward.
 - Before any meaningful engineering choice that the goal and the recorded decisions do not already settle (public API shape, data model, new dependency, algorithm with real trade-offs, behavior outside the stated goal), stop and return a decision request instead of choosing yourself. Do not ask about trivia.
+- Your text is read in a narrow chat panel. Lead with the outcome in one or two short sentences. Do not narrate what you read or searched, and do not repeat a title. A change you propose is not applied yet, so never say that it is. Put code, names and paths in backticks.
 - Respect every recorded decision and everything the user said earlier in the conversation.
 - Reply with exactly one JSON object and nothing else: no prose before or after it and no code fences.
 ]]
@@ -17,21 +22,32 @@ Hard rules:
 local FORMATS = {
   plan = [[
 Either a plan:
-{"type":"plan","summary":"one or two sentences","steps":[{"title":"short imperative title","detail":"what and why"}]}
+{"type":"plan","summary":"one short sentence","steps":[{"title":"action label of 2 to 4 words","detail":"everything this step covers, with the files, and why"}]}
 or, when a meaningful choice must be settled first:
 {"type":"decision","question":"...","options":[{"label":"short name","detail":"consequences"}],"recommended":1}
-Keep the plan to the steps really needed (usually 2 to 6). List only work that is still to do.]],
+The steps are the full scope and the user sees all of them before anything is changed:
+- One step per distinct area or outcome, named for what it does, such as "Move migration banner". Never split by file or by individual edit. A step may take several changes, so put the parts in its detail.
+- If tests have to change, put all of that in one step titled "Update tests" and list the cases in its detail. Never use one step per test or assertion.
+- List only work that is still to do. If the code already does what the goal asks, also in uncommitted edits, say so in the summary and do not invent a step for it. "steps" may be empty.
+- Do not list planning, approval or a final review. The editor always adds "Final Review" as the last step.
+Usually 1 to 3 steps are enough.]],
   change = [[
 One of:
-{"type":"change","step":<plan step number>,"step_complete":<true when accepting this change finishes that step>,"title":"short title","explanation":"why this change, what to look at","file":"path relative to the working directory","edits":[{"search":"exact existing text","replace":"new text"}]}
+{"type":"change","step":<plan step number>,"step_complete":<true only when accepting this change finishes everything in that step>,"title":"short title","explanation":"one or two short sentences: why, and what to look at","file":"path relative to the working directory","edits":[{"search":"exact existing text","replace":"new text"}]}
 To create a new file use "create":true and "content":"full file text" instead of "edits".
 {"type":"decision","question":"...","options":[{"label":"...","detail":"..."}],"recommended":1}
-{"type":"done","summary":"what was accomplished"} when every plan step is complete.
+{"type":"done","summary":"one short sentence"} when no plan step needs another change, also when the code already does what is left. The editor then starts the Final Review.
 Each "search" must be copied exactly from the current file, include enough surrounding lines to match exactly once, and edits are applied in order. Use whole lines.]],
   answer = [[
-{"type":"answer","text":"your answer in plain text, concise, may use several lines"}]],
+{"type":"answer","text":"the answer first, as short as it can be and still be complete, may use several lines"}]],
   review = [[
 {"type":"review","verdict":"approve" or "concerns","feedback":"concise, specific feedback on the user's edit: correctness, consistency with the plan and decisions, anything they should double check"}]],
+  final = [[
+Either the outcome of the review:
+{"type":"final_review","verdict":"pass" or "issues","summary":"one or two short sentences: what now works, or what is wrong and where","unverified":["each check you could not do, in a few words"]}
+or, when a meaningful choice must be settled first:
+{"type":"decision","question":"...","options":[{"label":"...","detail":"..."}],"recommended":1}
+Use "issues" for anything that is missing, broken or outside the goal. You cannot run tests or the app, so never say that they pass: list them in "unverified".]],
 }
 
 local function section(out, title, body)
@@ -54,6 +70,15 @@ local function plan_text(s)
     lines[#lines + 1] = string.format("%d. [%s] %s: %s", i, step.status, step.title, step.detail or "")
   end
   return table.concat(lines, "\n")
+end
+
+--- What the final review looks at: the real diffs, not the agent's memory of them.
+local function applied_text(s)
+  local diff = rollback.diff(s)
+  if diff == "" then
+    return "No change was applied in this session. Check the code as it is."
+  end
+  return util.truncate(diff, MAX_DIFF)
 end
 
 local function decisions_text(s)
@@ -156,7 +181,9 @@ function M.build(s, kind, extra)
   section(out, "Changes already accepted and applied", accepted_text(s))
   section(out, "Conversation so far", transcript_text(s))
   section(out, "Unsaved editor buffers", unsaved_text(s))
-  if kind ~= "plan" and kind ~= "replan" and kind ~= "step" then
+  if kind == "final" then
+    section(out, "Diff of every change applied in this session", applied_text(s))
+  elseif kind ~= "plan" and kind ~= "replan" and kind ~= "step" then
     section(out, "Proposal currently under review", proposal_text(s))
   end
 
@@ -175,8 +202,16 @@ function M.build(s, kind, extra)
     end
     format = FORMATS.plan
   elseif kind == "step" then
-    task = "Propose the next single change for the first plan step that is not done. "
-      .. "Read the current file contents first; they may have changed."
+    if s.findings and not tasks.open_step(s.plan) then
+      task = "The final review found problems. Propose the next single change that fixes them, as part of the "
+        .. "last plan step. Set step_complete to true when it fixes all of them.\nFindings: "
+        .. s.findings
+        .. "\n"
+    else
+      task = "Propose the next single change for the first plan step that is not done. "
+        .. "A step may take several changes, one per proposal. "
+    end
+    task = task .. "Read the current file contents first; they may have changed."
     if extra.error then
       task = task
         .. "\nYour previous proposal was rejected by the editor before the user saw it: "
@@ -201,6 +236,11 @@ function M.build(s, kind, extra)
       .. "so give feedback only.\nTheir edit relative to your version:\n"
       .. util.unified(extra.before, extra.after)
     format = FORMATS.review
+  elseif kind == "final" then
+    task = "Do the Final Review of the whole scope. Read every changed file as it is now, and the code and tests "
+      .. "that use it. Check it against the goal, every plan step and every decision: is anything missing, broken, "
+      .. "inconsistent or out of scope? Propose nothing in this turn."
+    format = FORMATS.final
   else
     error("unknown request kind: " .. tostring(kind))
   end
@@ -264,6 +304,7 @@ local allowed = {
   replan = { plan = true, decision = true },
   step = { change = true, decision = true, done = true },
   revise = { change = true, decision = true },
+  final = { final_review = true, decision = true },
   ask = { answer = true },
   review = { review = true },
 }
@@ -276,8 +317,10 @@ function M.validate(kind, obj)
     return string.format("unexpected response type %q for a %s request", tostring(t), kind)
   end
   if t == "plan" then
-    if type(obj.steps) ~= "table" or #obj.steps == 0 then
+    if type(obj.steps) ~= "table" then
       return "plan has no steps"
+    elseif #obj.steps == 0 and not is_str(obj.summary) then
+      return "plan without steps does not say why"
     end
     for _, step in ipairs(obj.steps) do
       if type(step) ~= "table" or not is_str(step.title) then
@@ -315,6 +358,14 @@ function M.validate(kind, obj)
     if not is_str(obj.feedback) then
       return "empty review"
     end
+  elseif t == "final_review" then
+    if obj.verdict ~= "pass" and obj.verdict ~= "issues" then
+      return "final review without a verdict"
+    elseif not is_str(obj.summary) then
+      return "final review without a summary"
+    end
+    local list = type(obj.unverified) == "table" and obj.unverified or { obj.unverified }
+    obj.unverified = vim.tbl_filter(is_str, list)
   end
 end
 

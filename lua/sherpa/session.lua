@@ -3,8 +3,9 @@
 --- state is where the session rests while it waits for the user:
 ---   working, plan_review, change_review, decision, held, done, stopped
 --- busy is set while an agent turn is running. At most one turn runs at a time and
---- a turn only starts from an explicit user action (or the single automatic retry
---- of a proposal the editor rejected before showing it).
+--- a turn only starts from an explicit user action. The exceptions are read-only: the
+--- single automatic retry of a proposal the editor rejected before showing it, and the
+--- Final Review when the agent says that no further change is needed.
 local config = require("sherpa.config")
 local protocol = require("sherpa.protocol")
 local provider = require("sherpa.provider")
@@ -13,6 +14,7 @@ local diff = require("sherpa.diff")
 local dialogue = require("sherpa.dialogue")
 local edit = require("sherpa.edit")
 local rollback = require("sherpa.rollback")
+local tasks = require("sherpa.tasks")
 local panel = require("sherpa.panel")
 local nav = require("sherpa.nav")
 local util = require("sherpa.util")
@@ -36,6 +38,8 @@ function S.new(goal)
   self.transcript = {}
   self.proposal = nil
   self.pending_decision = nil
+  self.findings = nil -- what the Final Review wants fixed
+  self.notice = nil -- guidance shown under Status until the next action
   self.busy = nil
   self.resume = nil
   self.req_id = 0
@@ -78,6 +82,7 @@ end
 
 function S:set_state(state)
   self.state = state
+  self.notice = nil
   self:refresh()
 end
 
@@ -93,7 +98,28 @@ end
 
 -- Agent turns ----------------------------------------------------------------
 
-local RESUMABLE = { plan = true, replan = true, step = true }
+local RESUMABLE = { plan = true, replan = true, step = true, final = true }
+
+local function flat(text)
+  return (vim.trim(text or ""):gsub("%s+", " "))
+end
+
+--- `text`, or nothing when the agent already said it in this turn.
+local function fresh(b, text)
+  return b.said[flat(text)] and "" or vim.trim(text or "")
+end
+
+local function plural(n, what)
+  return string.format("%d %s%s", n, what, n == 1 and "" or "s")
+end
+
+--- Ask for the next change, or for the Final Review once every task has its changes.
+function S:advance()
+  if tasks.open_step(self.plan) or self.findings then
+    return self:request("step")
+  end
+  return self:request("final")
+end
 
 function S:request(kind, extra)
   if self.state == "stopped" then
@@ -107,17 +133,23 @@ function S:request(kind, extra)
   local id = self.req_id
   local prompt = protocol.build(self, kind, extra)
   self.last_prompt = prompt
-  self.busy = { kind = kind, id = id, started = vim.uv.now(), origin = nav.snapshot(), prev_state = self.state }
+  self.busy = { kind = kind, id = id, started = vim.uv.now(), origin = nav.snapshot(), prev_state = self.state, said = {} }
+  self.notice = nil
   if RESUMABLE[kind] then
     self.resume = { kind = kind, extra = extra }
     self.state = "working"
   end
+  if kind == "final" and self.plan then
+    self.plan.steps[#self.plan.steps].status = "active"
+  end
   self:refresh()
 
   local req = { kind = kind, prompt = prompt, cwd = self.root, session = self, extra = extra }
-  self.busy.handle = provider.run(req, {
+  local callbacks = {
     on_message = function(text)
-      if self.busy and self.busy.id == id and not dialogue.is_routine(text) then
+      local b = self.busy
+      if b and b.id == id and not b.said[flat(text)] and not dialogue.is_routine(text) then
+        b.said[flat(text)] = true
         self:say("agent", text)
         self:log("agent", text)
       end
@@ -128,6 +160,9 @@ function S:request(kind, extra)
       end
       local b = self.busy
       self.busy = nil
+      if not self.closed then
+        panel.stop_timer()
+      end
       if err then
         self:on_failure(kind, err)
       else
@@ -141,7 +176,13 @@ function S:request(kind, extra)
       end
       self:refresh()
     end,
-  })
+  }
+  local ok, handle = pcall(provider.run, req, callbacks)
+  if ok then
+    self.busy.handle = handle
+  else
+    callbacks.on_done("the agent could not be started: " .. tostring(handle))
+  end
   return true
 end
 
@@ -149,7 +190,6 @@ function S:on_failure(kind, err)
   self:log("error", "Agent turn failed (" .. kind .. "): " .. err)
   if RESUMABLE[kind] then
     self.state = "held"
-    self:log("system", "Paused. Continue to retry, or replan or stop.")
   end
   vim.notify("Agent: " .. err, vim.log.levels.ERROR)
 end
@@ -163,63 +203,86 @@ function S:on_response(kind, obj, extra, b)
     self.pending_decision = obj
     self.resume = { kind = RESUMABLE[kind] and kind or "step", extra = RESUMABLE[kind] and extra or {} }
     self.state = "decision"
-    self:log("agent", "I need a decision before going on: " .. obj.question)
+    local lines = { "I need a decision before going on: " .. obj.question }
     for i, o in ipairs(obj.options) do
-      self:log("system", string.format("%d. %s%s", i, o.label, o.detail and (": " .. o.detail) or ""))
+      lines[#lines + 1] = string.format("%d. %s%s", i, o.label, o.detail and (": " .. o.detail) or "")
     end
+    self:log("agent", table.concat(lines, "\n"))
     vim.notify("Agent needs a decision (:Sherpa decide)", vim.log.levels.INFO)
   elseif t == "plan" then
-    self:set_plan(obj, kind == "replan")
+    self:set_plan(obj, kind == "replan", b)
   elseif t == "change" then
     self:set_change(kind, obj, extra, b)
   elseif t == "done" then
     for _, st in ipairs(self.plan and self.plan.steps or {}) do
-      st.status = "done"
+      st.status = st.review and st.status or "done"
     end
-    self.state = "done"
-    self.resume = nil
-    self:log("step", "Done")
-    self:log("ok", "Done: " .. (obj.summary or "all steps are complete"))
+    self.findings = nil
+    local why = fresh(b, type(obj.summary) == "string" and obj.summary or "")
+    self:log("agent", "No further change needed" .. (why ~= "" and (": " .. why) or "."))
+    self:request("final")
+  elseif t == "final_review" then
+    self:finish_review(obj, b)
   elseif t == "answer" then
-    self:say("agent", obj.text)
-    self:log("agent", obj.text)
+    if fresh(b, obj.text) ~= "" then
+      self:say("agent", obj.text)
+      self:log("agent", obj.text)
+    end
   elseif t == "review" then
-    local text = string.format("Review of your edit (%s): %s", obj.verdict or "feedback", obj.feedback)
+    local text = string.format("Review of your edit (%s), not applied yet: %s", obj.verdict or "feedback", obj.feedback)
     self:say("agent", text)
     self:log("agent", text)
-    self:log("system", "You decide: accept your version, keep editing, ask for a revision, or discard.")
   end
 end
 
-function S:set_plan(obj, keep_done)
-  local steps = {}
-  if keep_done and self.plan then
-    for _, st in ipairs(self.plan.steps) do
-      if st.status == "done" then
-        steps[#steps + 1] = st
-      end
-    end
+--- The outcome of the Final Review. Only a review that passes ends the work.
+function S:finish_review(obj, b)
+  local passed = obj.verdict == "pass"
+  local summary = fresh(b, obj.summary)
+  local text = passed and "Final Review passed" or "Final Review found issues, not fixed yet"
+  text = text .. (summary ~= "" and (": " .. summary) or ".")
+  -- Nothing the agent runs with can execute tests, so there is always something to say.
+  local open = #obj.unverified > 0 and table.concat(obj.unverified, "; ") or "tests and behavior at runtime"
+  text = text .. "\nNot verified: " .. open:gsub("[%s.]+$", "") .. "."
+  if passed then
+    local changes, files = rollback.counts(self)
+    text = text .. "\n" .. (changes == 0 and "No changes were applied." or string.format("%s applied in %s.", plural(changes, "change"), plural(files, "file")))
+    self.plan.steps[#self.plan.steps].status = "done"
+    self.state = "done"
+    self.resume, self.findings = nil, nil
+  else
+    self.findings = obj.summary
+    self.state = "held"
+    self.resume = { kind = "step", extra = {} }
   end
-  for _, st in ipairs(obj.steps) do
-    steps[#steps + 1] = { title = st.title, detail = type(st.detail) == "string" and st.detail or "", status = "pending" }
-  end
+  self:say("agent", text)
+  self:log("agent", text)
+end
+
+function S:set_plan(obj, keep_done, b)
+  local finished = vim.tbl_filter(function(st)
+    return st.status == "done"
+  end, keep_done and self.plan and self.plan.steps or {})
+  local steps = tasks.build(obj.steps, finished)
   self.plan = { summary = type(obj.summary) == "string" and obj.summary or "", steps = steps, accepted = false }
   self.state = "plan_review"
   self.resume = nil
-  self:log("agent", "Plan proposed: " .. self.plan.summary)
-  self:log("system", "Review the plan, then accept it or ask for a revision.")
+  self.findings = nil
+  self.shown_step = nil
+  local summary = fresh(b, self.plan.summary)
+  self:log("agent", "Plan proposed" .. (summary ~= "" and (": " .. summary) or "."))
 end
 
 function S:set_change(kind, obj, extra, b)
   local p, err = proposal.build(self, obj)
   if not p then
-    self:log("warn", "The editor rejected a proposal before showing it: " .. err)
-    if kind == "step" and not extra.error then
-      self:log("system", "Asking the agent once for a corrected proposal.")
+    local retry = kind == "step" and not extra.error
+    local next = retry and "\nAsking once for a corrected one." or (self.proposal and "\nThe previous proposal is kept." or "")
+    self:log("warn", "The editor rejected a proposal before showing it: " .. err .. next)
+    if retry then
       self:request("step", { error = err })
     else
       self.state = self.proposal and "change_review" or "held"
-      self:log("system", self.proposal and "The previous proposal is kept." or "Paused. Continue to try again.")
     end
     return
   end
@@ -233,13 +296,15 @@ function S:set_change(kind, obj, extra, b)
   self:watch_proposal()
   diff.render(p)
   local line = proposal.first_line(p)
-  local total = self.plan and #self.plan.steps or 0
-  self:log("step", string.format("Step %d/%d  %s%s", p.step, math.max(total, p.step), p.title, kind == "revise" and "  (revised)" or ""))
-  self:log("agent", string.format("Proposed change for step %d: %s", p.step, p.title) .. (p.explanation ~= "" and ("\n" .. p.explanation) or ""))
-  self:log("system", string.format("%s:%d is waiting for your review. Nothing has been applied.", p.rel, line), {
-    file = p.file,
-    line = line,
-  })
+  -- One header per task, also when the task takes several changes.
+  local task = self.plan and self.plan.steps[p.step]
+  if task and self.shown_step ~= p.step then
+    self.shown_step = p.step
+    self:log("step", string.format("Step %d/%d  %s", p.step, #self.plan.steps, task.title))
+  end
+  local why = fresh(b, p.explanation)
+  local text = string.format("%s, not applied yet: %s (`%s:%d`)", kind == "revise" and "Revised proposal" or "Proposed", p.title, p.rel, line)
+  self:log("agent", text .. (why ~= "" and why ~= p.title and ("\n" .. why) or ""), { file = p.file, line = line })
   if not nav.follow(self.follow, b.origin, p.bufnr, line) then
     vim.notify(string.format("Agent: change ready in %s:%d (:Sherpa goto)", p.rel, line), vim.log.levels.INFO)
   end
@@ -272,7 +337,7 @@ function S:check_stale()
   elseif not stale and p.stale then
     p.stale = false
     diff.render(p)
-    self:log("system", "The buffer matches the proposal again; the preview is back.")
+    self:log("agent", "The proposal fits `" .. p.rel .. "` again and the preview is back. It is not applied yet.")
   end
   self:refresh()
 end
@@ -311,8 +376,9 @@ function S:accept()
   if self.state == "plan_review" then
     self.plan.accepted = true
     self:say("user", "Accepted the plan.")
-    self:log("ok", "Plan accepted.")
-    return self:request("step")
+    local at, total = panel.current_step(self)
+    self:log("agent", string.format("Plan accepted. Starting step %d of %d: %s.", at, total, self.plan.steps[at].title))
+    return self:advance()
   elseif self.state ~= "change_review" then
     return self:warn("there is nothing to accept right now")
   end
@@ -337,16 +403,18 @@ function S:accept()
     steps[i].status = "done"
   end
   if steps[p.step] then
-    steps[p.step].status = p.step_complete and "done" or "active"
+    -- Only the review itself completes the Final Review, not a fix it asked for.
+    steps[p.step].status = p.step_complete and not steps[p.step].review and "done" or "active"
+    if steps[p.step].review and p.step_complete then
+      self.findings = nil
+    end
   end
   self.proposal = nil
   pcall(vim.api.nvim_del_augroup_by_name, AUGROUP)
   diff.clear(p)
-  self:log("ok", string.format("Accepted and applied: %s (%s)", p.title, p.rel))
-  if note then
-    self:log("system", note)
-  end
-  return self:request("step")
+  local how = written and "Applied and saved" or "Applied to the buffer, not saved"
+  self:log("agent", string.format("%s: %s (`%s`)", how, p.title, p.rel) .. (note and ("\n" .. note) or ""))
+  return self:advance()
 end
 
 function S:ask(question, context)
@@ -405,7 +473,6 @@ function S:edit()
     diff.render(p)
     return self:warn("cannot edit: " .. err)
   end
-  self:log("system", "Editing the proposal for " .. p.rel .. " in place. Nothing is saved or applied; toggle edit again to finish.")
   self:refresh()
   return true
 end
@@ -420,7 +487,7 @@ function S:finish_edit(opts)
   end
   if util.lines_equal(lines, p.base_lines) then
     diff.render(p)
-    self:log("system", "Your version is the same as the current file, so the proposal was left as it was.")
+    self:log("agent", "Your version is the same as the current file, so the proposal stays as it was. It is not applied yet.")
     self:refresh()
     return true
   end
@@ -435,7 +502,7 @@ function S:submit_edit(lines, review)
   end
   if util.lines_equal(lines, p.new_lines) then
     diff.render(p)
-    self:log("system", "No changes to the proposal.")
+    self:log("agent", "No changes to the proposal. It is not applied yet.")
     self:refresh()
     return true
   end
@@ -455,7 +522,7 @@ function S:submit_edit(lines, review)
     self:cancel(true)
   end
   if self.busy then
-    self:log("system", "The agent is busy, so this edit was not reviewed.")
+    self:log("agent", "Your edit is in the proposal, but I was busy and did not review it.")
     self:refresh()
     return true
   end
@@ -471,12 +538,12 @@ function S:discard()
     self:say("user", "Discarded the proposal '" .. p.title .. "'.")
     self:drop_proposal()
     self.resume = { kind = "step", extra = {} }
-    self:log("system", "Proposal discarded: " .. p.title .. ". Nothing was applied.")
+    self:log("agent", "Discarded, not applied: " .. p.title)
   elseif self.state == "plan_review" then
     self:say("user", "Discarded the proposed plan.")
     self.plan = nil
     self.resume = { kind = "plan", extra = {} }
-    self:log("system", "Plan discarded.")
+    self:log("agent", "Plan discarded. Nothing was applied.")
   else
     return self:warn("there is nothing to discard right now")
   end
@@ -552,12 +619,14 @@ function S:cancel(quiet)
   end
   self.busy = nil
   self.req_id = self.req_id + 1
-  pcall(b.handle.cancel)
+  if b.handle then
+    pcall(b.handle.cancel)
+  end
   if RESUMABLE[b.kind] then
     self.state = "held"
   end
   if not quiet then
-    self:log("system", "Cancelled the agent (" .. b.kind .. "). Nothing was applied.")
+    self:log("agent", "Cancelled while " .. panel.busy_text(b.kind) .. ". Nothing new was applied.")
   end
   self:refresh()
   return true
@@ -568,7 +637,7 @@ function S:stop()
   self:drop_proposal()
   self.pending_decision = nil
   self.state = "stopped"
-  self:log("system", "Session stopped.")
+  self:log("agent", "Session stopped. Accepted changes stay as they are.")
   self:close()
 end
 
@@ -588,7 +657,7 @@ function S:exit(mode)
     local actions, conflicts = rollback.preflight(self)
     if #conflicts > 0 then
       self:log("error", "Nuke refused. Nothing was changed and the session is still running.\n" .. table.concat(conflicts, "\n"))
-      self:log("system", "Resolve these by hand, or exit and keep the accepted changes.")
+      self.notice = "Nuke refused: resolve by hand, or exit"
       vim.notify(
         "Agent: nuke refused, nothing was changed.\n" .. table.concat(conflicts, "\n"),
         vim.log.levels.ERROR
@@ -608,7 +677,7 @@ function S:exit(mode)
       vim.notify("Agent: some files could not be restored:\n" .. table.concat(problems, "\n"), vim.log.levels.ERROR)
     end
     local summary = string.format("Session nuked: %d accepted change(s) in %d file(s) were taken back out.", steps, files)
-    self:log("system", summary)
+    self:log("agent", summary)
     self:close()
     vim.notify("Agent: " .. summary, vim.log.levels.INFO)
     return true
@@ -619,15 +688,12 @@ function S:exit(mode)
   local saved, left = rollback.save(self)
   self.pending_decision = nil
   self.state = "stopped"
-  if #saved > 0 then
-    self:log("system", "Saved: " .. table.concat(saved, ", "))
-  end
   if #left > 0 then
     self:warn("Not written, because these buffers also hold unsaved edits of yours: " .. table.concat(left, ", "))
   end
   local steps = rollback.counts(self)
   local summary = string.format("Session ended. %d accepted change(s) were kept.", steps)
-  self:log("system", summary)
+  self:log("agent", summary .. (#saved > 0 and ("\nSaved: " .. table.concat(saved, ", ")) or ""))
   self:close()
   vim.notify("Agent: " .. summary, vim.log.levels.INFO)
   return true

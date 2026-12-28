@@ -1,24 +1,25 @@
---- Sherpa sidebar: the scrollable Comms log on the top half, and under it Status with
---- the planned tasks and the commands that apply. By default it is a full height split
---- on the right, so the code keeps the left side. It is opened and updated without
---- taking focus, and it is made of ordinary windows: move into it, scroll it and
---- resize it like any other.
+--- Sherpa sidebar: the scrollable Comms log, and at the very bottom Status with the
+--- planned tasks and the commands that apply. Status is as high as its content and the
+--- log gets the rest. By default it is a full height split on the right, so the code
+--- keeps the left side. It is opened and updated without taking focus, and it is made of
+--- ordinary windows: move into it, scroll it and resize it like any other.
 local config = require("sherpa.config")
 local markup = require("sherpa.markup")
 local nav = require("sherpa.nav")
+local wrap = require("sherpa.wrap")
 
 local M = {}
 
 M.ns = vim.api.nvim_create_namespace("sherpa_panel")
+M.loading_ns = vim.api.nvim_create_namespace("sherpa_loading")
 M.meta = {} -- log line number -> { file = ... }
+M.drawn = {} -- log line number -> how the line is painted, see paint_line
 M.unseen = false
 
 local ICON = { done = "✓", active = "▶", pending = "○" }
 local LOG_HL = {
   user = "SherpaAgent",
   agent = "SherpaAgent",
-  system = "SherpaHint",
-  ok = "SherpaOk",
   warn = "WarningMsg",
   error = "ErrorMsg",
   step = "SherpaStep",
@@ -26,15 +27,16 @@ local LOG_HL = {
 -- Speakers get their name on its own line with the text indented under it, so long
 -- replies wrap in a clean column. The other kinds are single marked lines.
 local LOG_LABEL = { user = { "You", "SherpaUser" }, agent = { "Agent", "SherpaAgentName" } }
-local LOG_PREFIX = { user = "  ", agent = "  ", system = "  ", ok = "✓ ", warn = "! ", error = "x " }
+local LOG_PREFIX = { user = "  ", agent = "  ", warn = "! ", error = "x " }
 -- What the user typed and error output are shown as they are, without markup.
 local VERBATIM = { user = true, warn = true, error = true }
 -- These start a new block: they get a blank line above them.
-local SPACED = { user = true, agent = true, ok = true, warn = true, error = true, step = true }
+local SPACED = { user = true, agent = true, warn = true, error = true, step = true }
 local RULE = string.rep("─", 400)
 -- Every section has a one column left edge. It is only drawn while focused.
 local EDGE = 1
 local AUGROUP = "SherpaPanel"
+local FRAME_MS = 300 -- one frame of the loading indicator
 
 local function valid_buf(b)
   return b and vim.api.nvim_buf_is_valid(b)
@@ -69,7 +71,7 @@ local function ensure_bufs()
   end
   if not valid_buf(M.log_buf) then
     M.log_buf = make_buf("sherpa://activity")
-    M.meta = {}
+    M.meta, M.drawn = {}, {}
     vim.keymap.set("n", "<CR>", function()
       local m = M.meta[vim.api.nvim_win_get_cursor(0)[1]]
       if m and m.file and vim.uv.fs_stat(m.file) then
@@ -89,7 +91,7 @@ local function setlocal(win)
   })
 end
 
-local function style(win, wrap)
+local function style(win, wrapped)
   local wo = setlocal(win)
   wo.number = false
   wo.relativenumber = false
@@ -98,10 +100,11 @@ local function style(win, wrap)
   wo.cursorline = false
   wo.list = false
   wo.spell = false
-  wo.wrap = wrap
-  wo.linebreak = true
-  -- Long replies wrap under their own text, without a wrap marker.
-  wo.breakindent = true
+  wo.wrap = wrapped
+  -- The log breaks its own lines, see paint_line.
+  wo.linebreak = win ~= M.log_win
+  -- Long lines wrap under their own text, without a wrap marker.
+  wo.breakindent = win ~= M.log_win
   wo.breakindentopt = "list:-1" -- marked lines wrap under their text, see formatlistpat
   wo.showbreak = "NONE"
   wo.scrolloff = 0
@@ -237,8 +240,7 @@ function M.open()
     setlocal(M.log_win).winfixheight = true
   else
     M.log_win = vim.api.nvim_open_win(M.log_buf, false, { split = "right", win = -1, width = sidebar_width() })
-    local room = vim.api.nvim_win_get_height(M.log_win) - 1 -- the row between the two
-    M.plan_win = vim.api.nvim_open_win(M.plan_buf, false, { split = "below", win = M.log_win, height = math.max(2, room - math.floor(room / 2)) })
+    M.plan_win = vim.api.nvim_open_win(M.plan_buf, false, { split = "below", win = M.log_win, height = 2 })
     -- Fixed so other splits do not squeeze it. Resize it like any window.
     setlocal(M.log_win).winfixwidth = true
     setlocal(M.plan_win).winfixwidth = true
@@ -246,6 +248,7 @@ function M.open()
   setlocal(M.plan_win).winfixheight = true
   style(M.log_win, true)
   style(M.plan_win, is_bottom())
+  M.layout()
   M.paint()
 
   local group = vim.api.nvim_create_augroup(AUGROUP, { clear = true })
@@ -266,6 +269,7 @@ function M.open()
       if M.is_open() and not M.rendering then
         remember_width()
         local follow = M.at_tail()
+        M.layout()
         if M.last then
           M.render(M.last)
         end
@@ -393,7 +397,7 @@ function M.reset()
       vim.bo[b].modifiable = false
     end
   end
-  M.meta = {}
+  M.meta, M.drawn = {}, {}
   M.unseen = false
   M.last = nil
   M.paint()
@@ -407,9 +411,23 @@ function M.at_tail()
   return vim.api.nvim_win_get_cursor(M.log_win)[1] >= vim.api.nvim_buf_line_count(M.log_buf)
 end
 
+--- Go to the end of the log, with the loading indicator in view. Neovim does not scroll
+--- to virtual lines below the last line by itself.
 function M.to_tail()
-  if valid_win(M.log_win) then
-    pcall(vim.api.nvim_win_set_cursor, M.log_win, { vim.api.nvim_buf_line_count(M.log_buf), 0 })
+  if valid_win(M.log_win) and vim.api.nvim_win_get_buf(M.log_win) == M.log_buf then
+    local last = vim.api.nvim_buf_line_count(M.log_buf)
+    local room = vim.fn.getwininfo(M.log_win)[1].height - (M.loading or 0)
+    local top = last + 1
+    repeat
+      top = top - 1
+      room = room - vim.api.nvim_win_text_height(M.log_win, { start_row = top - 1, end_row = top - 1 }).all
+    until top == 1 or room < 0
+    if room < 0 and top < last then
+      top = top + 1
+    end
+    vim.api.nvim_win_call(M.log_win, function()
+      vim.fn.winrestview({ lnum = last, col = 0, topline = top })
+    end)
     remember()
   end
   if M.unseen then
@@ -418,72 +436,155 @@ function M.to_tail()
   end
 end
 
+--- Draw one log line: its colors, and the blanks that wrap it to the window. The text is
+--- never split, so it can be yanked and searched as it was written.
+local function paint_line(lnum)
+  local d = M.drawn[lnum]
+  if not d then
+    return
+  end
+  local buf, row = M.log_buf, lnum - 1
+  local function mark(col, opts)
+    vim.api.nvim_buf_set_extmark(buf, M.ns, row, col, opts)
+  end
+  if d.rule then
+    -- A thin rule under the header, as wide as the window whatever its size.
+    return mark(0, { virt_text = { { RULE, "SherpaDivider" } }, virt_text_pos = "overlay" })
+  end
+  local line = vim.api.nvim_buf_get_lines(buf, row, lnum, false)[1]
+  if #d.code == 0 then
+    mark(0, { line_hl_group = d.hl })
+  else
+    -- A line highlight that sets a text color would win over the code spans.
+    mark(0, { end_col = #line, hl_group = d.hl, priority = 100 })
+  end
+  local indent = math.min(d.indent, math.floor(M.text_width / 3))
+  local rows = wrap.rows(line, M.text_width, indent, vim.bo[buf].tabstop)
+  for i, r in ipairs(rows) do
+    local blank = r[3] + indent
+    if i < #rows and blank > 0 then
+      mark(r[2], { virt_text = { { string.rep(" ", blank) } }, virt_text_pos = "inline" })
+    end
+    for _, c in ipairs(d.code) do
+      -- Only the text itself is filled, not the space around it.
+      local from, to = math.max(c[1], r[1]), math.min(c[2], r[2])
+      local text = line:sub(from + 1, to)
+      from = from + #text:match("^%s*")
+      to = to - #text:match("%s*$")
+      if from < to then
+        mark(from, { end_col = to, hl_group = d.block and "SherpaCodeBlock" or "SherpaCode", priority = 200 })
+      end
+    end
+  end
+end
+
+--- Wrap the whole log again when the width of its window changed.
+function M.layout()
+  local width = (valid_win(M.log_win) and vim.api.nvim_win_get_width(M.log_win) or sidebar_width()) - EDGE
+  if width == M.text_width then
+    return
+  end
+  M.text_width = width
+  vim.api.nvim_buf_clear_namespace(M.log_buf, M.ns, 0, -1)
+  for lnum = 1, vim.api.nvim_buf_line_count(M.log_buf) do
+    paint_line(lnum)
+  end
+end
+
 --- Append an entry to the Comms log. The view only moves when it was already at
 --- the end: a reader who scrolled back keeps their place.
 function M.log(kind, text, meta)
   ensure_bufs()
+  M.layout()
   local buf = M.log_buf
   local prefix = LOG_PREFIX[kind] or ""
   local pad = string.rep(" ", vim.fn.strdisplaywidth(prefix))
   local shown = VERBATIM[kind] and vim.tbl_map(function(l)
     return { l }
   end, vim.split(text, "\n", { plain = true })) or markup.lines(text)
-  local lines, code = {}, {}
-  local label = LOG_LABEL[kind]
-  if label then
-    lines[1] = label[1]
-  end
-  for i, l in ipairs(shown) do
-    local lead = l[1] == "" and "" or (i == 1 and prefix or pad)
-    lines[#lines + 1] = lead .. l[1]
-    code[#lines] = { block = l.block, spans = l.spans or {}, col = #lead }
-  end
   local count = vim.api.nvim_buf_line_count(buf)
   local last = vim.api.nvim_buf_get_lines(buf, count - 1, count, false)[1]
   local empty = count == 1 and last == ""
   local start = empty and 0 or count
   local follow = M.at_tail()
-  local gap = SPACED[kind] and not empty and last ~= ""
-  if gap then
-    table.insert(lines, 1, "")
+
+  local lines = {}
+  local function add(line, drawn, about)
+    lines[#lines + 1] = line
+    M.drawn[start + #lines] = drawn
+    M.meta[start + #lines] = about
+  end
+  if SPACED[kind] and not empty and last ~= "" then
+    add("")
+  end
+  local label = LOG_LABEL[kind]
+  if label then
+    add(label[1], { hl = label[2], code = {}, indent = 0 })
+  end
+  for i, l in ipairs(shown) do
+    local lead = l[1] == "" and "" or (i == 1 and prefix or pad)
+    local code = l.block and { { #lead, #lead + #l[1] } } or vim.tbl_map(function(s)
+      return { #lead + s[1], #lead + s[2] }
+    end, l.spans or {})
+    -- Wrapped rows go under the text, past the indentation and the mark of a list item.
+    local hang = l[1]:match("^%s*%d+[.)]%s+") or l[1]:match("^%s*[-*]%s+") or l[1]:match("^%s*•%s+") or l[1]:match("^%s*")
+    local indent = #pad + vim.fn.strdisplaywidth(hang)
+    add(lead .. l[1], { hl = LOG_HL[kind], block = l.block, code = code, indent = indent }, meta)
   end
   if kind == "step" then
-    lines[#lines + 1] = ""
+    add("", { rule = true })
   end
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, start, -1, false, lines)
   vim.bo[buf].modifiable = false
-  for i = gap and 1 or 0, #lines - 1 do
-    local row = start + i
-    if kind == "step" and i == #lines - 1 then
-      -- A thin rule under the header, as wide as the window whatever its size.
-      vim.api.nvim_buf_set_extmark(buf, M.ns, row, 0, { virt_text = { { RULE, "SherpaDivider" } }, virt_text_pos = "overlay" })
-    elseif label and i == (gap and 1 or 0) then
-      vim.api.nvim_buf_set_extmark(buf, M.ns, row, 0, { line_hl_group = label[2] })
-    else
-      local c = code[i + (gap and 0 or 1)] or { spans = {} }
-      local function paint(from, to, group, priority)
-        vim.api.nvim_buf_set_extmark(buf, M.ns, row, from, { end_col = to, hl_group = group, priority = priority })
-      end
-      if #c.spans == 0 then
-        vim.api.nvim_buf_set_extmark(buf, M.ns, row, 0, { line_hl_group = c.block and "SherpaCodeBlock" or LOG_HL[kind] })
-      else
-        -- A line highlight that sets a text color would win over the code spans.
-        paint(0, #lines[i + 1], LOG_HL[kind], 100)
-      end
-      for _, span in ipairs(c.spans) do
-        paint(c.col + span[1], c.col + span[2], "SherpaCode", 200)
-      end
-      if meta then
-        M.meta[row + 1] = meta
-      end
-    end
+  for lnum = start + 1, start + #lines do
+    paint_line(lnum)
+  end
+  if M.loading then
+    M.show_loading()
   end
   if follow then
     M.to_tail()
   elseif not M.unseen then
     M.unseen = true
     M.paint()
+  end
+end
+
+-- Loading indicator --------------------------------------------------------------
+
+--- Three dots under the last message while the agent works. They are virtual lines:
+--- never part of the log text, and one mark that moves along with the end of the log.
+function M.show_loading()
+  if not valid_buf(M.log_buf) then
+    return
+  end
+  local on, off = "•", "·"
+  if vim.fn.strdisplaywidth(on .. off) ~= 2 then
+    on, off = "o", "."
+  end
+  local dots = { { "  " } }
+  for i = 1, 3 do
+    local lit = i == (M.frame or 0) % 3 + 1
+    dots[#dots + 1] = { (lit and on or off) .. " ", lit and "SherpaBusy" or "SherpaHint" }
+  end
+  local short = valid_win(M.log_win) and vim.api.nvim_win_get_height(M.log_win) < 6
+  local rows = short and { dots } or { { { "" } }, dots }
+  M.loading = #rows
+  vim.api.nvim_buf_set_extmark(M.log_buf, M.loading_ns, vim.api.nvim_buf_line_count(M.log_buf) - 1, 0, { id = 1, virt_lines = rows })
+end
+
+function M.hide_loading()
+  if not M.loading then
+    return
+  end
+  local follow = M.at_tail()
+  M.loading = nil
+  if valid_buf(M.log_buf) then
+    vim.api.nvim_buf_clear_namespace(M.log_buf, M.loading_ns, 0, -1)
+    if follow then
+      M.to_tail()
+    end
   end
 end
 
@@ -504,7 +605,7 @@ local STATE_TEXT = {
   plan_review = "waiting for you: review the plan",
   change_review = "waiting for you: review the change",
   decision = "waiting for you: decision needed",
-  held = "paused",
+  held = "paused: continue or replan",
   done = "done",
   stopped = "stopped",
 }
@@ -516,6 +617,7 @@ local BUSY_TEXT = {
   revise = "revising the change",
   ask = "answering your question",
   review = "reviewing your edit",
+  final = "doing the final review",
 }
 
 local function hints(s)
@@ -547,10 +649,14 @@ local function hints(s)
   elseif s.state == "decision" then
     out = { k("a", "accept", "choose an option") }
   elseif s.state == "held" then
-    out = { k("a", "accept", "continue") }
+    out = { k("a", "accept", s.findings and "fix the issues" or "continue") }
   end
   out[#out + 1] = k("x", "exit", "exit")
   return out
+end
+
+function M.busy_text(kind)
+  return BUSY_TEXT[kind] or kind
 end
 
 --- Completed and total plan steps. Only an accepted, completed step counts.
@@ -592,9 +698,10 @@ function M.status(s)
     return "✎ EDIT MODE: editing the proposal in place", "SherpaEditHint"
   elseif s.busy then
     local secs = math.floor((vim.uv.now() - s.busy.started) / 1000)
-    return string.format("● %s (%ds)", BUSY_TEXT[s.busy.kind] or s.busy.kind, secs), "SherpaBusy"
+    return string.format("● %s (%ds)", M.busy_text(s.busy.kind), secs), "SherpaBusy"
   end
-  return "■ " .. (STATE_TEXT[s.state] or s.state), s.state == "done" and "SherpaOk" or "SherpaWaiting"
+  local text = s.state == "held" and s.findings and "paused: the final review found issues" or STATE_TEXT[s.state]
+  return "■ " .. (text or s.state), s.state == "done" and "SherpaOk" or "SherpaWaiting"
 end
 
 --- True while a proposed plan waits for the user to accept it, also during a question
@@ -610,6 +717,12 @@ local function detail_lines(s)
   local out = {}
   if s.proposal and s.proposal.stale then
     out[#out + 1] = { " ! stale: " .. s.proposal.rel, "WarningMsg" }
+  end
+  if s.notice then
+    out[#out + 1] = { " ! " .. s.notice, "WarningMsg" }
+  end
+  if s.editing then
+    out[#out + 1] = { " Nothing is saved or applied yet", "SherpaHint" }
   end
   if s.plan and (s.plan.accepted or s.state == "done") then
     local cur, total = M.current_step(s)
@@ -628,7 +741,7 @@ end
 --- Task 0, wrapped under its own text so that a narrow sidebar still says all of it.
 local function acceptance_lines(width)
   local out, line = {}, " ○ 0."
-  for word in ("Proposed plan, waiting for user acceptance"):gmatch("%S+") do
+  for word in ("Plan, waiting for your approval"):gmatch("%S+") do
     if vim.fn.strdisplaywidth(line .. " " .. word) > width then
       out[#out + 1] = { line, "SherpaWaiting" }
       line = "     "
@@ -762,17 +875,14 @@ local function build(s, width, bottom, rows)
   return out
 end
 
---- Split the sidebar rows: the Comms log gets half, the lower window the rest. On a
---- terminal too short for that the lower window keeps its essentials and the log at
---- least a few rows. A long plan up for acceptance may take up to two thirds.
+--- Split the sidebar rows: Status is as high as its content, the Comms log gets the
+--- rest. The log keeps at least half, or a third while a long plan is up for acceptance.
+--- On a terminal too short for that Status keeps its essentials and the log a few rows.
 local function heights(s, width, room)
-  local lower = room - math.floor(room / 2)
-  if awaiting(s) then
-    lower = math.max(lower, math.min(#build(s, width, false) + 1, room - math.floor(room / 3)))
-  end
-  local need = #command_lines(s, width) + #task_lines(s, width, 2) + 1 -- and the title
-  lower = math.max(lower, math.min(need, room - 3))
-  return math.max(2, lower)
+  local natural = #build(s, width, false) + 1 -- and the title
+  local most = room - math.floor(room / (awaiting(s) and 3 or 2))
+  local need = #command_lines(s, width) + #task_lines(s, width, 2) + 1
+  return math.max(2, math.min(natural, math.max(most, math.min(need, room - 3))))
 end
 
 function M.render(s)
@@ -819,8 +929,15 @@ function M.render(s)
     end
     M.rendering = false
   end
-  if stacked and vim.api.nvim_get_current_win() ~= M.plan_win then
-    pcall(vim.api.nvim_win_set_cursor, M.plan_win, { 1, 0 })
+  if stacked then
+    if vim.api.nvim_get_current_win() ~= M.plan_win then
+      pcall(vim.api.nvim_win_set_cursor, M.plan_win, { 1, 0 })
+    elseif #lines < want then
+      -- It all fits: do not stay scrolled from when it did not.
+      vim.api.nvim_win_call(M.plan_win, function()
+        vim.fn.winrestview({ topline = 1 })
+      end)
+    end
   end
 
   if s.busy then
@@ -830,17 +947,34 @@ function M.render(s)
   end
 end
 
+--- Animate the loading indicator and count the seconds in the title. The timer ends
+--- itself when the turn is over, whatever ended it.
 function M.start_timer(s)
   if M.timer then
     return
   end
-  M.timer = vim.uv.new_timer()
-  M.timer:start(1000, 1000, function()
+  local follow = M.at_tail()
+  M.frame = 0
+  M.show_loading()
+  if follow then
+    M.to_tail()
+  end
+  local timer = vim.uv.new_timer()
+  local ticks = 0
+  M.timer = timer
+  timer:start(FRAME_MS, FRAME_MS, function()
     vim.schedule(function()
-      if M.timer and s.busy then
+      if M.timer ~= timer then
+        return
+      elseif not s.busy then
+        return M.stop_timer()
+      end
+      M.frame = M.frame + 1
+      M.show_loading()
+      local secs = math.floor((vim.uv.now() - s.busy.started) / 1000)
+      if secs ~= ticks then
+        ticks = secs
         M.render(s)
-      else
-        M.stop_timer()
       end
     end)
   end)
@@ -852,6 +986,7 @@ function M.stop_timer()
     M.timer:close()
     M.timer = nil
   end
+  M.hide_loading()
 end
 
 return M

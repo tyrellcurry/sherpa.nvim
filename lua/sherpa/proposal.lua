@@ -78,7 +78,7 @@ function M.build(session, obj)
 
   local step = tonumber(obj.step)
   local steps = session.plan and session.plan.steps or {}
-  if not step or not steps[step] or steps[step].status == "done" then
+  if not step or not steps[step] or steps[step].review or steps[step].status == "done" then
     step = nil
     for i, st in ipairs(steps) do
       if st.status ~= "done" then
@@ -206,11 +206,11 @@ function M.apply(p)
       end)
     end)
     if not ok then
-      return true, "applied to the buffer but writing failed: " .. tostring(werr), false
+      return true, "Writing failed: " .. tostring(werr), false
     end
     return true, nil, true
   end
-  return true, had_unsaved and "applied to the buffer; not written because it had unsaved changes" or nil, false
+  return true, had_unsaved and "The buffer already had unsaved changes." or nil, false
 end
 
 return M
