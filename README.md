@@ -88,13 +88,15 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
    the last message means that the agent is working, and says what it is doing.
 4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
    number, or `c` to type your own answer.
-5. Review the plan, then `<leader>aa` to accept it (or `<leader>ar` to revise it).
+5. Review the plan, then `<leader>aa` to accept it. `<leader>aq` asks about it, or says what
+   should be different.
 6. The first change appears as an inline diff: removed lines are highlighted, added
    lines are shown as virtual lines below them. The file is not modified yet.
 7. Now choose:
    - `<leader>aa` accept: apply this change, then the agent prepares the next one
-   - `<leader>aq` ask: about the current line, or about a visual selection
-   - `<leader>ar` revise: describe what should be different
+   - `<leader>an` and `<leader>ap`: go to the next and the previous edit of the change
+   - `<leader>aq` ask or revise: about the current line, or about a visual selection. A
+     question gets an answer, a request for something different gets a new proposal
    - `<leader>ae` edit: change the proposal yourself, right in the file. Press
      `<leader>ae` again to finish and get a review, then accept as usual
    - `<leader>ad` discard, then `<leader>aa` to regenerate
@@ -114,8 +116,9 @@ mapped are left alone and listed by `:checkhealth sherpa`.
 | ------------ | ----------------------- | -------------------------------------------------------------- |
 | `<leader>as` | `:Sherpa start [goal]`  | Start a session                                                |
 | `<leader>aa` | `:Sherpa accept`        | Move forward: accept the plan or the change, answer a pending decision, or continue after a pause |
-| `<leader>aq` | `:Sherpa ask [text]`    | Ask about the current line, or the selection in visual mode    |
-| `<leader>ar` | `:Sherpa revise [text]` | Request a revision of the plan or the change                   |
+| `<leader>aq` | `:Sherpa ask [text]`    | Ask about the current line, or the selection in visual mode, or say what should be different in the plan or the change |
+| `<leader>an` | `:Sherpa next_edit`     | Go to the next edit of the change under review, `2<leader>an` to the one after it |
+| `<leader>ap` | `:Sherpa prev_edit`     | Go to the previous edit                                        |
 | `<leader>ae` | `:Sherpa edit`          | Toggle edit mode: edit the proposal in place, again to finish  |
 | `<leader>ad` | `:Sherpa discard`       | Drop the proposal or the plan, nothing is applied              |
 | `<leader>ac` | `:Sherpa cancel`        | Kill the running agent turn                                    |
@@ -128,6 +131,7 @@ Commands without a default key:
 | `:Sherpa activity`              | Move into the Comms panel, or back to the code            |
 | `:Sherpa panel`                 | Show or hide the sidebar                                  |
 | `:Sherpa next`                  | Continue after a pause, or regenerate a stale change      |
+| `:Sherpa revise [text]`         | Have the plan or the change revised, without the agent deciding whether you asked a question |
 | `:Sherpa decide [n]`            | Answer the pending decision                               |
 | `:Sherpa replan [why]`          | Replan the remaining work, finished steps are kept        |
 | `:Sherpa goto`                  | Jump to the change under review                           |
@@ -144,7 +148,9 @@ Map any of these yourself if you want a key for it, for example
 `vim.keymap.set("n", "<leader>al", "<Cmd>Sherpa activity<CR>")`.
 
 In prompts, `<CR>` sends, `<C-j>` inserts a newline, and `<Esc>` in normal mode
-cancels. Completion menus and ghost text are switched off inside Sherpa prompts
+cancels. The title and the keys are in the line of the border, in the colors your theme has
+for them and on the background of the dialog. Define `SherpaFloatBorder`,
+`SherpaFloatTitle` or `SherpaFloatKey` to choose others. Completion menus and ghost text are switched off inside Sherpa prompts
 (blink.cmp, nvim-cmp, mini.completion, Copilot and built-in completion); your
 completion setup is untouched everywhere else.
 
@@ -210,8 +216,8 @@ While a proposed plan waits for you, the list starts with task 0:
   ○ 3. Final Review
 
   Sherpa Commands
-  <leader>aa accept plan  <leader>ar revise
-  <leader>aq ask  <leader>ax exit
+  <leader>aa accept plan  <leader>aq ask or revise
+  <leader>ax exit
 
 
 ─ Status  ■ waiting for you: review the plan ───────────
@@ -246,7 +252,9 @@ for how long, is in Status.
 Code the agent puts in backticks is drawn as code: `` `lua/banner.lua` `` in the accent
 color of your theme on a faint fill, and fenced blocks on a fill of their own with
 their indentation kept. Only the code text is filled, also when it wraps: no
-indentation, empty lines or blank ends of rows. The backticks themselves are hidden. Backticks without a
+indentation, empty lines or blank ends of rows. The same goes for a selection: the
+indentation of a message and the breaks of a wrapped line are only drawn, so they are neither
+highlighted nor yanked. The backticks themselves are hidden. Backticks without a
 partner and escaped ones stay as they are, and so does everything you type. The agent
 still gets the raw text in later turns. Define `SherpaCode` or `SherpaCodeBlock` to
 choose the look yourself.
@@ -256,7 +264,7 @@ migration banner." Sherpa writes that line itself from the wording of the goal,
 without an agent call, and says only "Got it. Working on a plan." when the goal has no
 short form that is sure to read well. The agent always gets the goal exactly as you typed it.
 
-Task 0 goes away as soon as you accept the plan or ask for a revision of it. Comms
+Task 0 goes away as soon as you accept the plan. Comms
 has the plan summary as a message and does not repeat the tasks.
 
 The section you are in has a heavy border in an accent color of your colorscheme:
@@ -324,9 +332,17 @@ under the title.
   only requested after you act on the current one.
 - **Explicit pause before applying.** The inline diff is drawn with extmarks. The
   buffer text is identical to what it was until you accept.
-- **Ask.** Questions carry the file, the line or selection, and the change under
-  review. Answers go to Comms and into the shared conversation, so
-  follow-up questions and later changes see them.
+- **Ask or revise.** One prompt for both. Your message carries the file, the line or
+  selection, and the plan or change under review. The agent decides whether it is a question,
+  which gets an answer in Comms and leaves the proposal alone, or a clear request for something
+  different, which gets a new proposal. What could be either is treated as a question. A
+  new proposal is not applied either, and never replaces one that you edited by hand while the
+  agent was working. Everything goes into the shared conversation, so follow-up questions
+  and later changes see it. When nothing is under review, a message is always a question.
+- **Jump between edits.** `<leader>an` and `<leader>ap` go through the edits of the change,
+  around the ends of the file, in the preview and in edit mode. They scroll until the whole edit is
+  in view and say which one it is. From the sidebar they take you to the code. `<C-o>` goes
+  back.
 - **Edit mode.** `<leader>ae` puts the proposal into the real buffer, in the window
   and at the cursor position you are already at. There is no split and no scratch
   copy: syntax, LSP and all your mappings work as usual. An `EDIT` badge with the
@@ -335,7 +351,7 @@ under the title.
   orange fill, updated as you type. Press `<leader>ae` again to finish: the buffer
   goes back to what it was, the preview shows your version, and the agent reviews
   it. The review is feedback only. Applying it still takes `<leader>aa`.
-- **Exit.** `<leader>ax` opens a dialog with what was accepted so far, a warning for work
+- **Exit.** `<leader>ax` opens a dialog with the number of accepted changes, a warning for work
   that would be lost, and three choices: Cancel, Save & Exit and Nuke. It starts on
   Cancel. `j`/`k` or Up/Down move the highlighted row, `<CR>` confirms it and `<Esc>` cancels. There are no shortcuts for
   the choices, and leaving the dialog in any other way cancels too. The row has the
@@ -464,7 +480,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 136 tests, isolated Neovim, no network, no agent
+make test                       # 143 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 SPEC=sidebar make test          # only tests/sidebar_spec.lua
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)

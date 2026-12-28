@@ -35,9 +35,14 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa accept           Move forward: accept the plan or apply the change
                          under review, open the pending decision, or continue
                          after a pause.
-:[range]Sherpa ask [q]   Ask a question. The current line, or the range, is
-                         sent as context together with the change under review.
-:Sherpa revise [text]    Ask the agent to revise the plan or the change.
+:[range]Sherpa ask [q]   Ask a question, or say what should be different in the
+                         plan or the change under review, see |sherpa-ask|. The
+                         current line, or the range, is sent as context.
+:Sherpa revise [text]    Have the plan or the change revised, whatever the text
+                         reads like.
+:Sherpa next_edit        Go to the next edit of the change under review, also in
+                         edit mode, and around the end of the file.
+:Sherpa prev_edit        Go to the previous edit.
 :Sherpa edit             Toggle edit mode, see |sherpa-edit|.
 :Sherpa discard          Drop the change or the plan. Nothing is applied.
 :Sherpa cancel           Kill the running agent turn.
@@ -67,8 +72,12 @@ With the default prefix `<leader>a`:
 
     <leader>as  start        <leader>ae  edit (toggle)
     <leader>aa  accept       <leader>ad  discard
-    <leader>aq  ask (n, x)   <leader>ac  cancel the agent
-    <leader>ar  revise       <leader>ax  exit
+    <leader>aq  ask or       <leader>ac  cancel the agent
+                revise (n, x)
+    <leader>an  next edit    <leader>ap  previous edit
+    <leader>ax  exit
+
+A count before <leader>an or <leader>ap goes that many edits further.
 
 Nothing else is mapped. The other commands have no default key; map them
 yourself if you want one. Keys that are already mapped when setup() runs are
@@ -76,6 +85,14 @@ not replaced. They are listed by `:checkhealth sherpa`.
 
 Prompts: <CR> sends, <C-j> inserts a newline, <Esc> in normal mode cancels.
 Completion menus and ghost text are switched off inside Sherpa prompts only.
+
+                                                                 *sherpa-ask*
+While a plan or a change is under review, `:Sherpa ask` takes questions and
+requests. The agent decides which one it is. A question gets an answer in Comms
+and leaves the proposal alone. A clear request for something different gets a new
+proposal, which is not applied until you accept it. What could be either is
+treated as a question. A new proposal never replaces one that you edited by hand
+while the agent was working. In every other state a message is a question.
 
 ==============================================================================
 SIDEBAR                                                      *sherpa-sidebar*
@@ -93,8 +110,8 @@ There is one blank row under each title and one above the bottom border of Comms
 also when the text scrolls.
 
 While a proposed plan waits for you, the tasks start with
-"○ 0. Plan, waiting for your approval". It goes away when you accept the plan or
-ask for a revision. Comms has the summary, not the tasks.
+"○ 0. Plan, waiting for your approval". It goes away when you accept the plan.
+Comms has the summary, not the tasks.
 
                                                         *sherpa-sidebar-tasks*
 There is one task per distinct area and one "Update tests" task for all test
@@ -123,7 +140,8 @@ session ends.
 
 Text the agent puts in backticks is drawn as code, and fenced blocks as code
 blocks, without the backticks. Unmatched and escaped backticks stay visible.
-Only the code text is filled. A line that wraps is still one line to yank.
+Only the code text is filled. A line that wraps is still one line to yank. The
+indentation of a message is only drawn: it is not selected or yanked.
 
                                                        *sherpa-sidebar-border*
 The section with the cursor has a heavy border in an accent color of your
@@ -171,13 +189,14 @@ way, the original text, its unsaved state and its undo history are put back.
 ==============================================================================
 EXIT                                                            *sherpa-exit*
 
-`:Sherpa exit` opens a dialog. It says what was accepted so far and warns about
-work that would be lost. Sessions are not saved.
+`:Sherpa exit` opens a dialog. It says how many changes were accepted and warns
+about work that would be lost. Sessions are not saved.
 
-    Cancel        Nothing happens.
+    Cancel        Keep the session running.
     Save & Exit   End the session. Accepted changes stay and are saved, except
                   in buffers that also hold unsaved edits of yours.
-    Nuke          End the session and take the accepted changes back out.
+    Nuke          End the session. All changes it made are discarded: the
+                  accepted ones are taken back out of your files.
 
 It starts on Cancel. j and k, or <Down> and <Up>, move the highlighted row, <CR>
 confirms it and <Esc> cancels. There are no shortcuts for the choices.
@@ -210,6 +229,10 @@ SherpaAdd, SherpaDelete, SherpaAddSign, SherpaDeleteSign, SherpaHint,
 SherpaTitle, SherpaStep, SherpaDivider, SherpaUser,
 SherpaAgent, SherpaAgentName, SherpaOk, SherpaBusy, SherpaWaiting,
 SherpaLoading, SherpaLoadingMuted.
+
+Prompts and dialogs, the colors of FloatBorder, FloatTitle and FloatFooter
+without their background:
+SherpaFloatBorder, SherpaFloatTitle, SherpaFloatKey.
 
 Code in Comms, from Special and Normal of your colorscheme:
 SherpaCode, SherpaCodeBlock.
