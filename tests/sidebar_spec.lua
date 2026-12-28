@@ -113,7 +113,7 @@ T.test("sidebar: full height split on the right, Chat on top and the Overview be
     { " Planned Tasks  step 1 of 3", " ▶ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review" },
     lines
   )
-  T.eq({ "", " :Sherpa accept accept the change | :Sherpa exit exit", "", " Status  ■ waiting for you: review the change", "" }, panel.foot_lines())
+  T.eq({ "", " :Sherpa accept accept the change", " :Sherpa start Focus chat | :Sherpa exit exit", "", " Status  ■ waiting for you: review the change", "" }, panel.foot_lines())
   for _, gone in ipairs({ "Progress", "|||", "fix calc", "calc.lua", "Change under review", "waiting for you", "Commands" }) do
     T.eq(nil, plan_text():find(gone, 1, true), "not in the section: " .. gone)
   end
@@ -147,7 +147,7 @@ T.test("sidebar: the bottom layout is still available", function()
   T.ok(plan_text():find("step 1 of 3", 1, true))
   pinned("bottom layout")
   T.eq(1, row_of(" Planned Tasks  step 1 of 3"))
-  T.ok(H.foot():find("accept the change :Sherpa exit exit Status", 1, true), H.foot())
+  T.ok(H.foot():find("accept the change :Sherpa start Focus chat | :Sherpa exit exit Status", 1, true), H.foot())
 end)
 
 T.test("status: the live state is on the last row and counts while the agent works", function()
@@ -245,7 +245,7 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
     row_of(string.format(" ○ %d. Task title %d", i, i))
   end
   T.eq(" Planned Tasks  31, scroll to see all", panel.plan_lines()[1])
-  T.eq({ "", " :Sherpa accept accept the plan | :Sherpa exit exit", "" }, vim.list_slice(panel.foot_lines(), 1, 3), "the commands stay in view while the list scrolls")
+  T.eq({ "", " :Sherpa accept accept the plan", " :Sherpa start Focus chat | :Sherpa exit exit", "" }, vim.list_slice(panel.foot_lines(), 1, 4), "the commands stay in view while the list scrolls")
   pinned("a long plan")
 
   -- The cursor never goes under the pinned rows, whichever way it is scrolled.
@@ -401,7 +401,8 @@ T.test("sidebar: the Overview has 40 percent of the height in every state, with 
   T.eq({
     "",
     " Follow: off (explore)",
-    " :Sherpa accept send your edits for review | :Sherpa exit exit",
+    " :Sherpa accept send your edits for review",
+    " :Sherpa start Focus chat | :Sherpa exit exit",
     "",
     " Status  ■ waiting for you: your edits need a review",
     "",
@@ -454,13 +455,19 @@ T.test("sidebar: the commands take one or two rows right above Status, with pipe
   check("a new session")
   sherpa.start("fix calc")
   check("planning")
-  T.ok(H.foot():find(":Sherpa cancel stop the agent", 1, true))
+  resize(40) -- the sidebar of a terminal with 80 columns
+  T.eq({ " <leader>sc Cancel agent", " <leader>ss Focus chat|<leader>sq exit" }, vim.list_slice(panel.foot_lines(), 2, 3))
+  resize(56)
+  T.eq({ " <leader>sc Cancel agent | <leader>ss Focus chat", " <leader>sq exit" }, vim.list_slice(panel.foot_lines(), 2, 3))
   local s = H.idle()
   check("plan review", "<leader>sa accept the plan")
   for _, win in ipairs({ panel.input_win, panel.plan_win, panel.log_win }) do
     api.nvim_set_current_win(win)
-    s:refresh()
-    T.eq(" <leader>sa accept the plan | <leader>sq exit", panel.foot_lines()[2], "the same in every window")
+    resize(56)
+    local rows = vim.list_slice(panel.foot_lines(), 2, 3)
+    resize(40)
+    T.eq({ " <leader>sa accept the plan", win == panel.input_win and " <leader>sq exit" or " <leader>ss Focus chat|<leader>sq exit" }, vim.list_slice(panel.foot_lines(), 2, 3))
+    T.eq(win == panel.input_win and { " <leader>sa accept the plan | <leader>sq exit", "" } or { " <leader>sa accept the plan | <leader>ss Focus chat", " <leader>sq exit" }, rows)
   end
   s:accept()
   H.idle()

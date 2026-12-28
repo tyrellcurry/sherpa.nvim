@@ -604,6 +604,9 @@ function M.open()
         M.close_pins()
       elseif win == M.input_win then
         -- By the user. The draft stays, and opening the sidebar again brings the box back.
+        if box_win() then
+          M.message.cursor = vim.api.nvim_win_get_cursor(win)
+        end
         M.input_win = nil
         vim.schedule(M.fit)
       end
@@ -813,6 +816,9 @@ local function paint_line(lnum)
   if d.hl and line ~= "" then
     mark(0, { end_col = #line, hl_group = d.hl, priority = 100 })
   end
+  if d.accent then
+    mark(0, { end_col = math.min(d.accent, #line), hl_group = "SherpaPlanProposed", priority = 150 })
+  end
   local rows = log_rows(lnum)
   if rows.lead > 0 then
     mark(0, { virt_text = { { string.rep(" ", rows.lead) } }, virt_text_pos = "inline" })
@@ -868,6 +874,8 @@ end
 
 --- Append an entry to the Chat log. Whoever it is from, it is always shown: all of it if it
 --- fits, or else its end.
+--- @param meta table|nil { file, line, lead }: where <CR> on it goes, and how the text begins
+--- when that has a color of its own
 function M.log(kind, text, meta)
   ensure_bufs()
   M.layout()
@@ -907,6 +915,7 @@ function M.log(kind, text, meta)
       block = l.block,
       code = code,
       lead = mark == "" and l[1] ~= "" and lead or 0,
+      accent = i == 1 and meta and meta.lead and #meta.lead or nil,
       indent = lead + vim.fn.strdisplaywidth(hang),
     }, meta)
   end
@@ -1042,14 +1051,13 @@ local function hints(s)
   local act = not new and s:action()
   if act then
     add(keys.label("accept"), act.label)
+  elseif s.busy then
+    add(keys.label("cancel"), "Cancel agent")
   end
-  if M.typing and new then
+  if not M.typing then
+    add(keys.label("start"), "Focus chat")
+  elseif new then
     add("<Tab>", "agent settings")
-  elseif M.is_open() and not box_win() then
-    add(":Sherpa chat", "write a message")
-  end
-  if s.busy then
-    add(":Sherpa cancel", "stop the agent")
   end
   add(keys.label("exit"), "exit")
   return out
@@ -1237,26 +1245,33 @@ local function decision_lines(s, width)
   return out
 end
 
---- The commands that apply, in at most `most` rows with a pipe between them. A command goes on
---- in the next row when there is no room for whole ones. What does not fit even then is left
+--- The commands that apply, in at most `most` rows with a pipe between them. The blanks around
+--- a pipe go when that keeps every command in one row, as in a terminal of 80 columns. A command
+--- goes on in the next row when there is no room for whole ones. What does not fit even then is left
 --- out: first the ones between the most important one and the exit, then the end of a row.
 local function command_lines(s, width, most)
   local hs = hints(s)
   local function fits(text)
     return vim.api.nvim_strwidth(text) < width
   end
-  local rows
-  repeat
-    rows = {}
+  --- @param pipes string[] what may be between two commands, the first that fits
+  local function whole(pipes)
+    local rows = {}
     for _, h in ipairs(hs) do
-      local joined = #rows > 0 and rows[#rows] .. " | " .. h
-      if joined and fits(joined) then
-        rows[#rows] = joined
-      else
-        rows[#rows + 1] = " " .. h
-      end
+      local joined = vim.iter(#rows > 0 and pipes or {}):map(function(pipe)
+        return rows[#rows] .. pipe .. h
+      end):find(fits)
+      rows[joined and #rows or #rows + 1] = joined or " " .. h
     end
-    if #rows > most or not vim.iter(rows):all(fits) then
+    return rows, #rows <= most and vim.iter(rows):all(fits)
+  end
+  local rows, ok
+  repeat
+    rows, ok = whole({ " | " })
+    if not ok then
+      rows, ok = whole({ " | ", "|" })
+    end
+    if not ok then
       local words = vim.tbl_map(function(l)
         return (l[1]:gsub("^ | ", " "):gsub(" |$", ""))
       end, flow("", table.concat(hs, " | "), width - 1))

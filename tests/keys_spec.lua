@@ -24,7 +24,7 @@ local function ours()
   return out
 end
 
-T.test("keys: three defaults, and only the one that starts is there without a session", function()
+T.test("keys: the defaults, and only the one that starts is there without a session", function()
   H.fixture()
   vim.g.mapleader = " "
   T.eq("<leader>s", require("sherpa.config").defaults.mappings.prefix)
@@ -34,7 +34,11 @@ T.test("keys: three defaults, and only the one that starts is there without a se
   local all = { "n  sa accept", "n  sq exit", "n  ss start" }
   T.eq(all, ours())
   H.session():send("fix calc")
+  T.eq({ "n  sa accept", "n  sc cancel", "n  sq exit", "n  ss start" }, ours(), "one more while the agent works")
   H.idle()
+  T.wait(function()
+    return #ours() == 3
+  end, "it to go when the agent is done")
   T.eq(all, ours())
   sherpa.exit("keep")
   T.eq({ "n  ss start" }, ours())
@@ -96,7 +100,7 @@ T.test("keys: a buffer that has one of its own is reported", function()
   local _ = dir
 end)
 
-T.test("keys: the start key starts a session, and goes to Chat in one that is open", function()
+T.test("keys: the start key starts a session, and goes to the Message box in one that is open", function()
   H.fixture()
   vim.g.mapleader = " "
   vim.cmd.edit("calc.lua")
@@ -109,7 +113,7 @@ T.test("keys: the start key starts a session, and goes to Chat in one that is op
     for _, w in ipairs({ win, panel.log_win, panel.input_win, panel.plan_win }) do
       api.nvim_set_current_win(w)
       keys(" ss")
-      T.eq({ s, state, panel.log_win }, { H.session(), s.state, api.nvim_get_current_win() }, "Chat, in the same session")
+      T.eq({ s, state, panel.input_win }, { H.session(), s.state, api.nvim_get_current_win() }, "the box, in the same session")
     end
     if state == "new" then
       api.nvim_set_current_win(panel.input_win)
@@ -120,7 +124,7 @@ T.test("keys: the start key starts a session, and goes to Chat in one that is op
   api.nvim_set_current_win(win)
   sherpa.panel()
   keys(" ss")
-  T.eq({ true, panel.log_win }, { panel.is_open(), api.nvim_get_current_win() }, "a hidden sidebar comes back")
+  T.eq({ true, panel.input_win }, { panel.is_open(), api.nvim_get_current_win() }, "a hidden sidebar comes back")
   T.eq({ 1, {} }, { #calls, T.notes }, "nothing is said, and no agent runs")
   vim.cmd("silent! Sherpa start something else")
   T.eq({ s, "fix calc" }, { H.session(), s.goal })
@@ -134,7 +138,7 @@ T.test("keys: chat has no key, and the command takes the line or the selection",
   local win = api.nvim_get_current_win()
   sherpa.start("fix calc")
   H.idle()
-  T.eq({ "", "" }, { vim.fn.maparg("<leader>sc", "n"), vim.fn.maparg("<leader>sc", "x") })
+  T.eq("", vim.fn.maparg("<leader>sc", "x"))
   api.nvim_win_set_cursor(0, { 3, 0 })
   keys("Vjj:Sherpa chat<CR>")
   T.eq(panel.input_win, api.nvim_get_current_win())

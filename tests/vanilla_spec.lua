@@ -250,6 +250,12 @@ T.test("vanilla: a whole session with the default keys, as the only plugin", fun
     -- Into Chat and the Overview with stock keys, and back.
     t.keys("<C-w>k")
     sees(t, "━ Chat ━━")
+    sees(t, "<leader>sa accept the plan | <leader>ss Focus chat")
+    t.keys("\\ss")
+    sees(t, "─ Chat ──")
+    T.eq({ true, "n" }, t.lua("return { vim.b.sherpa_chat, vim.api.nvim_get_mode().mode }"), "the box from Chat")
+    T.ok(not t.screen():find("Focus chat", 1, true), "and no key to go where the cursor is")
+    t.keys("<C-w>k")
     t.keys("ggVjy")
     T.ok(t.lua("return vim.fn.getreg('\"')"):find("What are we working on today", 1, true), "Chat can be yanked")
     t.keys("G") -- at the end it follows what comes in
@@ -345,8 +351,13 @@ T.test("vanilla: discard, cancel, Nuke and quitting in the middle leave no trace
   with(box, "main.lua", 80, 24, function(t)
     sees(t, "local answer = 41")
     t.keys(":Sherpa start Add a greeting module<CR>")
-    t.keys(":Sherpa cancel<CR>")
+    sees(t, "<leader>sc Cancel agent")
+    t.keys("\\sc")
     sees(t, "no plan yet")
+    t.keys("<C-w>k")
+    sees(t, "<leader>ss Focus chat|<leader>sq exit") -- all of it, also at this size
+    t.keys("<C-w>j")
+    T.ok(not t.screen():find("Cancel agent", 1, true), t.screen())
     t.keys("\\sa")
     sees(t, "decision needed")
     t.keys(":Sherpa decide 1<CR>")

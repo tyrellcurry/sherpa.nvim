@@ -1,5 +1,5 @@
--- The start key in a session that is open: from any window it goes to Chat, and that is all
--- it does. With real keys, see tui.lua, also when lazy.nvim loads Sherpa on that key.
+-- The start key in a session that is open: from any window it goes to the Message box, and
+-- that is all it does. With real keys, see tui.lua, also when lazy.nvim loads Sherpa on it.
 local tui = require("tui")
 
 local CODE = [[
@@ -37,12 +37,25 @@ vim.cmd("runtime plugin/sherpa.lua")
 require("sherpa").setup(OPTS)
 ]]
 
---- Press the start key in a window, and check that Chat has the focus and nothing else changed.
-local function to_chat(t, from)
+--- The hint is there in every window but the Message box.
+local function hinted(t, yes, from)
+  t.see((yes and "the key" or "no key") .. " for the Message box, " .. from, function(rows)
+    return (tui.find(rows, "<leader>ss Focus chat") ~= nil) == yes and tui.find(rows, "<leader>sq exit")
+  end)
+end
+
+--- Press the start key in a window, and check that the Message box has the focus, that it can be
+--- written in, and that nothing else changed.
+local function to_message(t, from)
+  if from ~= "another tab" then
+    hinted(t, from ~= "message", "from " .. from)
+  end
   local before = t.lua("return KEPT()")
   t.keys(" ss")
-  T.eq({ "chat", "n" }, t.lua("return AT()"), "from " .. from)
+  T.eq({ "message", "n" }, t.lua("return AT()"), "from " .. from)
+  T.eq({ true, true }, t.lua("return { vim.b.sherpa_chat, vim.bo.modifiable }"), "the textbox, from " .. from)
   T.eq(before, t.lua("return KEPT()"), "nothing else changes, from " .. from)
+  hinted(t, false, "after it, from " .. from)
 end
 
 --- The first press, and then every window, before the goal and after it.
@@ -52,56 +65,61 @@ local function everywhere(t)
   t.see("the greeting", function(rows)
     return tui.find(rows, "What are we working on today?") and tui.find(rows, "│ Your goal ")
   end)
-  t.keys("one<C-j>two<Esc>0")
+  t.keys("one<C-j>two<Esc>")
   for round = 1, 2 do
-    for _, from in ipairs({ { "<C-w>h", "calc.lua" }, { "<C-w>b<C-w>k", "message" }, { "<C-w>b", "overview" }, { "", "chat" } }) do
+    for _, from in ipairs({ { "<C-w>h", "calc.lua" }, { "", "message" }, { "<C-w>j", "overview" }, { "<C-w>k", "chat" } }) do
       t.keys(from[1])
       T.eq({ from[2], "n" }, t.lua("return AT()"))
-      to_chat(t, from[2])
+      to_message(t, from[2])
     end
+    -- What is typed next goes on where the cursor was left.
+    t.keys("0ix<Esc>u")
+    T.eq(round == 1 and { "one", "two" } or { "why this" }, t.lua("return KEPT()[4]"), "with undo")
     if round == 1 then
-      t.keys("<C-w>j<CR>")
+      t.keys("<CR>")
       t.see("the plan", function(rows)
         return tui.find(rows, "Plan proposed: A plan.")
       end)
-      -- A draft about a selection.
-      t.keys("<C-w>h3GVj:Sherpa chat<CR>why this<Esc>")
-      T.eq("calc.lua:3-4", t.lua("return KEPT()[5]"))
+      -- A draft about a selection, with the cursor in the middle of it.
+      t.keys("<C-w>h3GVj:Sherpa chat<CR>why this<Esc>b")
+      T.eq({ "calc.lua:3-4", { 1, 4 } }, t.lua("return { KEPT()[5], KEPT()[6] }"))
     end
   end
 end
 
-T.test("focus: the start key goes to Chat from every window, and changes nothing else", function()
+T.test("focus: the start key goes to the Message box from every window, and changes nothing else", function()
   tui.with(PLAIN, 120, 36, function(t)
     everywhere(t)
-    -- The place in Chat is kept: it is only a way to get there.
+    t.keys("$b")
+    T.eq({ 1, 4 }, t.lua("return KEPT()[6]"))
+    -- Chat stays scrolled to where it is.
     t.lua("for i = 1, 30 do require('sherpa').session:log('agent', 'message ' .. i) end")
-    t.keys("gg5j")
-    local view = t.lua("return vim.fn.winsaveview()")
-    t.keys("<C-w>h")
-    to_chat(t, "the code, with Chat scrolled back")
-    T.eq(view, t.lua("return vim.fn.winsaveview()"))
+    t.keys("<C-w>kgg5j")
+    local VIEW = "return vim.api.nvim_win_call(require('sherpa.panel').log_win, vim.fn.winsaveview)"
+    local view = t.lua(VIEW)
+    to_message(t, "chat")
+    T.eq(view, t.lua(VIEW))
 
     -- Hidden, in another tab, and with the Message box closed.
-    t.keys(":Sherpa panel<CR>")
+    t.keys("<C-w>h:Sherpa panel<CR>")
     T.eq("calc.lua", t.lua("return AT()")[1])
-    to_chat(t, "the code, with the sidebar hidden")
+    local before = t.lua("return KEPT()")
+    t.keys(" ss")
+    T.eq({ { "message", "n" }, before }, t.lua("return { AT(), KEPT() }"), "with the sidebar hidden")
     t.keys(":tabnew<CR>")
-    to_chat(t, "another tab")
+    to_message(t, "another tab")
     T.eq(1, t.lua("return vim.fn.tabpagenr()"))
-    t.keys("<C-w>j:close<CR>")
+    t.keys(":close<CR>")
     vim.wait(40)
     t.keys("<C-w>h")
-    to_chat(t, "the code, with the Message box closed")
-    T.eq({ "why this" }, t.lua("return KEPT()[4]"))
+    to_message(t, "the code, with the Message box closed")
+    T.eq({ { "why this" }, { 1, 4 } }, t.lua("return { KEPT()[4], KEPT()[6] }"))
 
-    -- A file that was opened in the window of Chat stays there, and Chat gets one of its own.
-    t.keys(":edit other.lua<CR>")
+    -- A file that was opened in the window of Chat stays there.
+    t.keys("<C-w>k:edit other.lua<CR>")
     T.eq({ "chat", "other.lua" }, t.lua("return { AT()[1], vim.fn.expand('%:t') }"))
-    t.keys(" ss")
-    T.eq({ "chat", "sherpa://activity" }, t.lua("return { AT()[1], vim.fn.bufname() }"))
+    to_message(t, "a file in the window of Chat")
     T.ok(t.lua("return #vim.fn.win_findbuf(vim.fn.bufnr('other.lua'))") == 1, "the file is still open")
-    T.eq({ "why this" }, t.lua("return KEPT()[4]"))
   end)
 end)
 
@@ -117,19 +135,24 @@ T.test("focus: also while the agent works, and from Insert mode", function()
     end)
     local calls = t.lua("return CALLS")
     t.keys("<C-w>h ss")
-    T.eq({ { "chat", "n" }, calls }, t.lua("return { AT(), CALLS }"), "the turn goes on")
+    T.eq({ { "message", "n" }, calls }, t.lua("return { AT(), CALLS }"), "the turn goes on")
     t.see("its answer", function(rows)
       return tui.find(rows, "Because of the sign.")
     end)
-    -- With a key of the user for Insert mode.
+    -- With a key of the user for Insert mode, which <leader>ss is not.
     t.lua("vim.keymap.set('i', '<F2>', '<Cmd>Sherpa start<CR>')")
-    t.keys("<C-w>jia draft")
-    t.lua("vim.api.nvim_input('<F2>')")
-    vim.wait(40)
-    T.eq({ "chat", "n" }, t.lua("return AT()"))
-    T.eq({ "a draft" }, t.lua("return KEPT()[4]"))
-    t.keys("<C-w>jA goes on")
-    T.eq({ "a draft goes on" }, t.lua("return KEPT()[4]"), "and Insert mode works again after it")
+    local function f2()
+      t.lua("vim.api.nvim_input('<F2>')")
+      vim.wait(60)
+    end
+    t.keys("ia draft<Esc>b<C-w>hi")
+    f2()
+    T.eq({ { "message", "n" }, { 1, 2 } }, t.lua("return { AT(), KEPT()[6] }"), "the cursor of the draft stays")
+    t.keys("A goes on")
+    f2()
+    t.keys("!")
+    T.eq({ "message", "i" }, t.lua("return AT()"), "in the box already")
+    T.eq({ "a draft goes on!" }, t.lua("return KEPT()[4]"))
     -- A goal in an open session is still refused.
     t.keys("<Esc>:Sherpa start another<CR>")
     T.ok(t.lua("return vim.fn.execute('messages')"):find("a session is already running", 1, true))

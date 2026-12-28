@@ -10,6 +10,8 @@ local function notify(msg, level)
   util.notify("Agent: " .. msg, level or vim.log.levels.WARN)
 end
 
+local NO_ROOM = "there is no room for the Message box"
+
 local function active()
   local s = M.session
   if s and s.state ~= "stopped" then
@@ -53,6 +55,21 @@ local function blend(fg, alpha)
   return out
 end
 
+--- The first of the groups that can be told apart from all of `others`, or else the first one.
+local function distinct(groups, others)
+  for _, name in ipairs(groups) do
+    local d = hl(name)
+    local same = vim.iter(others):any(function(other)
+      local o = hl(other)
+      return (d.fg and d.fg == o.fg) or (d.ctermfg and d.ctermfg == o.ctermfg)
+    end)
+    if not same and (d.fg or d.ctermfg) then
+      return name
+    end
+  end
+  return groups[1]
+end
+
 function M.setup_highlights()
   local links = {
     SherpaAdd = "DiffAdd",
@@ -73,6 +90,8 @@ function M.setup_highlights()
     SherpaWaiting = "DiagnosticWarn",
     SherpaBadge = "DiffAdd",
     SherpaBadgeHint = "Pmenu",
+    -- How a proposed plan begins. The first choice is that of the Overview for what waits.
+    SherpaPlanProposed = distinct({ "DiagnosticWarn", "String", "Function", "Type", "Title" }, { "Normal", "Special", "Identifier" }),
   }
   for name, target in pairs(links) do
     vim.api.nvim_set_hl(0, name, { link = target, default = true })
@@ -119,17 +138,16 @@ end
 
 -- Actions ----------------------------------------------------------------------
 
---- Start a session. The first message is the goal. In a session that is open this goes to Chat,
---- from any window, and changes nothing else.
+--- Start a session. The first message is the goal. In a session that is open this goes to the
+--- Message box, from any window, and changes nothing else.
 --- @param goal string|nil sent at once. Without it the user writes it, and nothing runs yet.
 function M.start(goal)
   local s = active()
   if s and not (goal and (s.state == "new" or s.state == "done")) then
-    local panel = require("sherpa.panel")
     if not goal then
-      return panel.focus()
+      return require("sherpa.chat").focus() or notify(NO_ROOM)
     end
-    panel.open()
+    require("sherpa.panel").open()
     return notify("a session is already running. Use :Sherpa exit first")
   end
   local chat = require("sherpa.chat")
@@ -204,7 +222,7 @@ function M.chat(text, ctx, selected)
   end
   local chat = require("sherpa.chat")
   if not text then
-    return chat.open(ctx or nil, selected) or notify("there is no room for the Message box")
+    return chat.open(ctx or nil, selected) or notify(NO_ROOM)
   elseif s:can_send() then
     return s:send(text, ctx or nil)
   end

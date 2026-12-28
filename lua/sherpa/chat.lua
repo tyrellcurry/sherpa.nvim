@@ -232,6 +232,30 @@ function M.open(ctx, selected)
   return true
 end
 
+--- Go to the box and leave everything in it as it is: the text, the cursor and, when the cursor
+--- is there already, the mode.
+function M.focus()
+  if panel.typing_mode() then
+    return true
+  end
+  local typing = vim.api.nvim_get_mode().mode:find("^[iR]")
+  if not panel.focus_message() then
+    return false
+  end
+  if typing then
+    local win = vim.api.nvim_get_current_win()
+    local cursor = vim.api.nvim_win_get_cursor(win)
+    vim.cmd.stopinsert()
+    -- Leaving Insert mode moves the cursor back by one, also when it is in another window by then.
+    vim.schedule(function()
+      if vim.api.nvim_get_current_win() == win and vim.api.nvim_get_mode().mode == "n" then
+        pcall(vim.api.nvim_win_set_cursor, win, cursor)
+      end
+    end)
+  end
+  return true
+end
+
 --- Put a text in the box that could not be sent, below a draft that is there already.
 function M.keep(text)
   local old = M.text()

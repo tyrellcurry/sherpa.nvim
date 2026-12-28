@@ -644,3 +644,67 @@ T.test("you: the agent does not repeat it, and a fix and an exit say what was ch
   s:exit("keep")
   T.eq({ "Chose Nuke.", "Chose Save & Exit." }, vim.list_slice(mine(), 5))
 end)
+
+T.test("log: how a proposed plan begins has a color of its own, and nothing else has it", function()
+  H.fixture()
+  local bare = { type = "plan", summary = "", steps = H.plan.steps }
+  local quoting = { type = "plan", summary = "Plan proposed: is `not` the prefix here.", steps = H.plan.steps }
+  local calls = H.script({ plan = { H.plan, quoting, bare }, replan = { H.plan }, ask = { { type = "answer", text = "Plan proposed: no, only a question." } } })
+  sherpa.start("fix calc")
+  local s = H.idle()
+  s:revise("shorter")
+  H.idle()
+  s:revise("shorter still")
+  H.idle()
+  s:send("Plan proposed: what is that?")
+  H.idle()
+  s:replan("other order")
+  H.idle()
+  T.eq(5, #calls)
+  for _, width in ipairs({ 56, 24 }) do
+    api.nvim_win_set_width(panel.log_win, width)
+    vim.cmd("doautocmd WinResized")
+    local found = {}
+    for _, m in ipairs(api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
+      if m[4].hl_group == "SherpaPlanProposed" then
+        T.eq({ 0, "Agent" }, { m[3], H.log_buffer()[m[2]] }, "inline, right under the name")
+        found[#found + 1] = H.log_buffer()[m[2] + 1]:sub(1, m[4].end_col)
+      end
+    end
+    T.eq({ "Plan proposed:", "Plan proposed:", "Plan proposed.", "New plan proposed:" }, found, "width " .. width)
+  end
+end)
+
+T.test("log: that color follows the theme and differs from the text, the names and the code", function()
+  local tgc = vim.o.termguicolors
+  local function fg(name, gui)
+    local d = api.nvim_get_hl(0, { name = name, link = false })
+    return d[gui and "fg" or "ctermfg"] or "none"
+  end
+  sherpa.setup({ mappings = false })
+  for _, gui in ipairs({ true, false }) do
+    vim.o.termguicolors = gui
+    for _, theme in ipairs({ "default", "habamax", "retrobox", "slate", "koehler", "evening" }) do
+      for _, background in ipairs({ "dark", "light" }) do
+        vim.o.background = background
+        vim.cmd("colorscheme " .. theme)
+        for _, other in ipairs({ "SherpaAgent", "SherpaAgentName", "SherpaUser", "SherpaCode" }) do
+          T.ok(fg("SherpaPlanProposed", gui) ~= fg(other, gui), string.format("%s in %s, %s, gui %s", other, theme, background, tostring(gui)))
+        end
+      end
+    end
+  end
+  -- A theme without colors for terminals, in which the first choice looks like a name.
+  vim.cmd("highlight clear")
+  for name, color in pairs({ Normal = 0xeeeeee, Special = 0xffaa00, DiagnosticWarn = 0xffaa00, Identifier = 0x0000ff, String = 0x00ff00 }) do
+    api.nvim_set_hl(0, name, { fg = color })
+  end
+  vim.cmd("doautocmd ColorScheme")
+  T.eq(0x00ff00, fg("SherpaPlanProposed", true))
+  api.nvim_set_hl(0, "SherpaPlanProposed", { fg = 0x123456 })
+  sherpa.setup_highlights()
+  T.eq(0x123456, fg("SherpaPlanProposed", true), "the user can choose")
+  vim.o.background = "dark"
+  vim.cmd("colorscheme default")
+  vim.o.termguicolors = tgc
+end)

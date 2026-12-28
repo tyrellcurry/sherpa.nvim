@@ -1,19 +1,26 @@
 --- The default mappings, all under one prefix. The one that starts Sherpa is there from
---- setup() on. The others only exist while a session is open. A key that is already mapped
---- is left alone, and wherever a key is shown the command stands in for one that is missing.
+--- setup() on. The others only exist while a session is open, and the one that cancels only
+--- while the agent works. A key that is already mapped is left alone, and wherever a key is
+--- shown the command stands in for one that is missing.
 local config = require("sherpa.config")
 
 local M = {}
 
 M.list = {
-  { name = "start", key = "s", modes = { "n" }, command = "start", desc = "start a session, or go to its Chat" },
+  { name = "start", key = "s", modes = { "n" }, command = "start", desc = "start a session, or go to its Message box" },
   { name = "accept", key = "a", modes = { "n" }, command = "accept", desc = "do what the Overview says is next" },
+  { name = "cancel", key = "c", modes = { "n" }, command = "cancel", desc = "cancel the agent", working = true },
   { name = "exit", key = "q", modes = { "n" }, command = "exit", desc = "exit the session" },
 }
 
 M.skipped = {} -- "n <leader>sa" for each key that something else has
 local ours = {} -- list of { mode, lhs, rhs }
 local open = false -- whether a session is open
+local working = false -- whether its agent works
+local turn = 0 -- counts when that changed
+-- How long the key that cancels outlives the turn. Pressed as the agent gets done, <leader>s
+-- without a mapping would be Neovim's own s, which changes the text under the cursor.
+local GRACE_MS = 1000
 
 local function prefix()
   local m = config.options.mappings
@@ -49,7 +56,9 @@ local function add(k)
     if runs(existing, k.command) then
       -- The user, or a plugin manager, maps it to the same thing.
     elseif existing then
-      table.insert(M.skipped, mode .. " " .. lhs)
+      if not vim.tbl_contains(M.skipped, mode .. " " .. lhs) then
+        table.insert(M.skipped, mode .. " " .. lhs)
+      end
     else
       -- Typed from visual mode, so that the command gets the '<,'> range.
       local rhs = mode == "x" and (":Sherpa " .. k.command .. "<CR>") or ("<Cmd>Sherpa " .. k.command .. "<CR>")
@@ -59,11 +68,11 @@ local function add(k)
   end
 end
 
---- Take back the mappings of a session, or all of them. One that was changed since stays.
-local function remove(all)
+--- Take back the mapping of a command, or all of them. One that was changed since stays.
+local function remove(command)
   for i = #ours, 1, -1 do
     local m = ours[i]
-    if all or m.command ~= "start" then
+    if not command or m.command == command then
       local now = global(m.mode, m.lhs)
       if runs(now, m.command) and now.desc == m.desc then
         pcall(vim.keymap.del, m.mode, m.lhs)
@@ -79,23 +88,46 @@ local function apply()
     return
   end
   for _, k in ipairs(M.list) do
-    if k.name == "start" or open then
+    if k.name == "start" or (open and (working or not k.working)) then
       add(k)
     end
   end
 end
 
 function M.setup()
-  remove(true)
+  remove()
   apply()
 end
 
 --- A session was opened or closed.
 function M.session(is_open)
   if open ~= is_open then
-    open = is_open
-    remove(true)
+    open, working, turn = is_open, false, turn + 1
+    remove()
     apply()
+  end
+end
+
+--- The agent of the open session works, or not.
+function M.working(is_working)
+  if not open or working == is_working then
+    return
+  end
+  working, turn = is_working, turn + 1
+  if working then
+    remove("cancel")
+    for _, k in ipairs(prefix() and M.list or {}) do
+      if k.working then
+        add(k)
+      end
+    end
+  else
+    local ended = turn
+    vim.defer_fn(function()
+      if turn == ended then
+        remove("cancel")
+      end
+    end, GRACE_MS)
   end
 end
 

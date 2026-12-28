@@ -81,6 +81,7 @@ end
 
 function S:refresh()
   if not self.closed then
+    keys.working(self.busy ~= nil)
     panel.render(self)
     chat.refresh()
     live.refresh(self)
@@ -391,7 +392,8 @@ function S:set_plan(obj, kind, b)
   self.findings = nil
   self.shown_step = nil
   local summary = fresh(b, self.plan.summary)
-  self:log("agent", (old and "New plan proposed" or "Plan proposed") .. (summary ~= "" and (": " .. summary) or "."))
+  local lead = (old and "New plan proposed" or "Plan proposed") .. (summary ~= "" and ":" or ".")
+  self:log("agent", lead .. (summary ~= "" and " " .. summary or ""), { lead = lead })
 end
 
 function S:set_change(kind, obj, extra, b)
@@ -905,11 +907,14 @@ function S:decide(answer, logged)
   local r = self.resume or { kind = "step", extra = {} }
   if r.kind == "revise" then
     self.state = "change_review" -- the change stays until there is another one
+  elseif self.plan and not self.plan.accepted then
+    self.state = "plan_review" -- and so does the plan
   end
   return self:request(r.kind, r.extra)
 end
 
---- Stop the running agent turn. Late output from it is ignored.
+--- Stop the running agent turn. Late output from it is ignored. What was under review before
+--- it still is.
 function S:cancel(quiet)
   local b = self.busy
   if not b then
@@ -924,7 +929,9 @@ function S:cancel(quiet)
   if b.handle then
     pcall(b.handle.cancel)
   end
-  if RESUMABLE[b.kind] then
+  if b.prev_state == "plan_review" and not self.plan.accepted then
+    self.state, self.resume = "plan_review", nil
+  elseif RESUMABLE[b.kind] then
     self.state = "held"
   end
   if not quiet then
