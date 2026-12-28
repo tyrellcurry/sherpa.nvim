@@ -44,8 +44,12 @@ end
 
 -- Logging and context ------------------------------------------------------
 
+--- Once the session is closed nothing it still has in flight may touch the UI, which
+--- can already belong to the next session.
 function S:log(kind, text, meta)
-  panel.log(kind, text, meta)
+  if not self.closed then
+    panel.log(kind, text, meta)
+  end
 end
 
 function S:say(role, text)
@@ -53,7 +57,16 @@ function S:say(role, text)
 end
 
 function S:refresh()
-  panel.render(self)
+  if not self.closed then
+    panel.render(self)
+  end
+end
+
+--- The session ended: draw its last state, then take every Sherpa window down.
+function S:close()
+  self:refresh()
+  self.closed = true
+  panel.shutdown()
 end
 
 function S:warn(msg)
@@ -82,6 +95,9 @@ end
 local RESUMABLE = { plan = true, replan = true, step = true }
 
 function S:request(kind, extra)
+  if self.state == "stopped" then
+    return self:warn("this session was stopped")
+  end
   if self.busy then
     return self:warn("the agent is busy")
   end
@@ -190,9 +206,6 @@ function S:set_plan(obj, keep_done)
   self.resume = nil
   self:log("step", keep_done and "Plan (revised)" or "Plan")
   self:log("agent", "Plan proposed: " .. self.plan.summary)
-  for i, st in ipairs(steps) do
-    self:log("system", string.format("%d. %s%s", i, st.title, st.status == "done" and " (done)" or ""))
-  end
   self:log("system", "Review the plan, then accept it or ask for a revision.")
 end
 
@@ -554,11 +567,12 @@ function S:stop()
   self.pending_decision = nil
   self.state = "stopped"
   self:log("system", "Session stopped.")
-  self:refresh()
+  self:close()
 end
 
 --- End the session. "keep" leaves every accepted change in place and saves it.
 --- "nuke" also takes the accepted changes back out, or refuses and changes nothing.
+--- The UI goes away with the session, so what the user has to know is notified too.
 --- @return boolean ended
 function S:exit(mode)
   if self.state == "stopped" then
@@ -591,8 +605,10 @@ function S:exit(mode)
       self:log("error", "Some files could not be restored:\n" .. table.concat(problems, "\n"))
       vim.notify("Sherpa: some files could not be restored:\n" .. table.concat(problems, "\n"), vim.log.levels.ERROR)
     end
-    self:log("system", string.format("Session nuked: %d accepted change(s) in %d file(s) were taken back out.", steps, files))
-    self:refresh()
+    local summary = string.format("Session nuked: %d accepted change(s) in %d file(s) were taken back out.", steps, files)
+    self:log("system", summary)
+    self:close()
+    vim.notify("Sherpa: " .. summary, vim.log.levels.INFO)
     return true
   end
 
@@ -605,11 +621,13 @@ function S:exit(mode)
     self:log("system", "Saved: " .. table.concat(saved, ", "))
   end
   if #left > 0 then
-    self:log("warn", "Not written, because these buffers also hold unsaved edits of yours: " .. table.concat(left, ", "))
+    self:warn("Not written, because these buffers also hold unsaved edits of yours: " .. table.concat(left, ", "))
   end
   local steps = rollback.counts(self)
-  self:log("system", string.format("Session ended. %d accepted change(s) were kept.", steps))
-  self:refresh()
+  local summary = string.format("Session ended. %d accepted change(s) were kept.", steps)
+  self:log("system", summary)
+  self:close()
+  vim.notify("Sherpa: " .. summary, vim.log.levels.INFO)
   return true
 end
 

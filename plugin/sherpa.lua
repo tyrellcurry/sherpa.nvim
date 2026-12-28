@@ -27,12 +27,15 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
   end,
 })
 
--- Colorschemes clear highlight links.
+-- Colorschemes clear highlight links, and the border accent is picked from them.
 vim.api.nvim_create_autocmd("ColorScheme", {
   group = group,
   callback = function()
     if package.loaded["sherpa"] then
       require("sherpa").setup_highlights()
+    end
+    if package.loaded["sherpa.panel"] then
+      require("sherpa.panel").paint()
     end
   end,
 })

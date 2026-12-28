@@ -57,8 +57,6 @@ function M.setup_highlights()
     SherpaTitle = "Title",
     SherpaStep = "Title",
     SherpaDivider = "WinSeparator",
-    SherpaProgress = "Title",
-    SherpaProgressMuted = "NonText",
     SherpaUser = "Identifier",
     SherpaAgent = "Normal",
     SherpaAgentName = "Special",
@@ -394,7 +392,7 @@ M.subcommands = {
 function M.command(opts)
   local sub, rest = opts.args:match("^%s*(%S*)%s*(.-)%s*$")
   if sub == "" then
-    sub = M.session and "panel" or "start"
+    sub = active() and "panel" or "start"
   end
   local fn = M.subcommands[sub]
   if not fn then

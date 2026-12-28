@@ -12,7 +12,8 @@ function M.is_sherpa_buf(buf)
   return vim.b[buf].sherpa == true
 end
 
-local function is_candidate(win)
+--- True for a window that shows the user's own work, not a float or a Sherpa window.
+function M.is_code_win(win)
   if not vim.api.nvim_win_is_valid(win) then
     return false
   end
@@ -27,22 +28,22 @@ function M.editor_win(prefer_buf)
   local wins = vim.api.nvim_tabpage_list_wins(0)
   if prefer_buf then
     for _, w in ipairs(wins) do
-      if is_candidate(w) and vim.api.nvim_win_get_buf(w) == prefer_buf then
+      if M.is_code_win(w) and vim.api.nvim_win_get_buf(w) == prefer_buf then
         return w
       end
     end
   end
   local cur = vim.api.nvim_get_current_win()
-  if is_candidate(cur) then
+  if M.is_code_win(cur) then
     return cur
   end
   local prev = vim.fn.win_getid(vim.fn.winnr("#"))
-  if prev ~= 0 and is_candidate(prev) then
+  if prev ~= 0 and M.is_code_win(prev) then
     return prev
   end
   local any
   for _, w in ipairs(wins) do
-    if is_candidate(w) then
+    if M.is_code_win(w) then
       if vim.bo[vim.api.nvim_win_get_buf(w)].buftype == "" then
         return w
       end
@@ -52,7 +53,18 @@ function M.editor_win(prefer_buf)
   if any then
     return any
   end
-  return vim.api.nvim_open_win(vim.api.nvim_create_buf(true, false), false, { split = "above", win = -1 })
+  -- Only Sherpa is left in this tab: bring back the file that was used last.
+  local files = vim.tbl_filter(function(b)
+    return b.name ~= "" and vim.bo[b.bufnr].buftype == ""
+  end, vim.fn.getbufinfo({ buflisted = 1 }))
+  table.sort(files, function(a, b)
+    if a.lastused ~= b.lastused then
+      return a.lastused > b.lastused
+    end
+    return a.bufnr > b.bufnr
+  end)
+  local buf = files[1] and files[1].bufnr or vim.api.nvim_create_buf(true, false)
+  return vim.api.nvim_open_win(buf, false, { split = "above", win = -1 })
 end
 
 --- Where the user is right now, to detect whether they moved while the agent worked.
