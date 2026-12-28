@@ -162,14 +162,14 @@ T.test("cancel: during planning leaves a resumable pause", function()
   local calls = H.script({
     plan = function()
       n = n + 1
-      return n == 1 and { hang = true, activity = { "Read calc.lua" } } or { response = H.plan }
+      return n == 1 and { hang = true, messages = { "calc.lua is short." } } or { response = H.plan }
     end,
   })
   sherpa.start("fix calc")
   local s = H.session()
   T.wait(function()
-    return H.log():find("Read calc.lua", 1, true)
-  end, "live activity")
+    return H.log():find("calc.lua is short.", 1, true)
+  end, "a live message")
   T.eq("working", s.state)
   s:cancel()
   T.eq("held", s.state)

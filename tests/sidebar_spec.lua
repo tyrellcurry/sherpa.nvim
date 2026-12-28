@@ -31,7 +31,7 @@ local function row_of(text)
   error("no summary line: " .. text)
 end
 
-T.test("sidebar: full height split on the right, the Agent log on the top half", function()
+T.test("sidebar: full height split on the right, the Comms log on the top half", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   local win = api.nvim_get_current_win()
@@ -42,14 +42,14 @@ T.test("sidebar: full height split on the right, the Agent log on the top half",
   T.eq(0, code[2], "code is on the left")
   T.ok(log[2] > code[2], "the sidebar is on the right")
   T.eq(log[2], plan[2], "both windows share the sidebar column")
-  T.eq(0, log[1], "the Agent log is at the top")
+  T.eq(0, log[1], "the Comms log is at the top")
   T.ok(log[1] < plan[1], "and Status is below it")
   local log_h, plan_h = api.nvim_win_get_height(panel.log_win), api.nvim_win_get_height(panel.plan_win)
   T.eq(api.nvim_win_get_height(win), plan_h + log_h + 1, "the sidebar runs the full height")
   T.eq(math.floor((log_h + plan_h) / 2), log_h, "the log gets half of it")
   T.eq(require("sherpa.config").options.panel.width, api.nvim_win_get_width(panel.log_win))
   T.ok(api.nvim_win_get_width(win) > api.nvim_win_get_width(panel.log_win), "the code keeps more room")
-  T.ok(vim.wo[panel.log_win].winbar:find(" Agent ", 1, true), "the log is titled Agent")
+  T.ok(vim.wo[panel.log_win].winbar:find(" Comms ", 1, true), "the log is titled Comms")
   T.eq(nil, vim.wo[panel.log_win].winbar:find("Activity", 1, true))
 
   -- Top down: the live state in the title, the step, the planned tasks, the commands.
@@ -57,7 +57,7 @@ T.test("sidebar: full height split on the right, the Agent log on the top half",
   T.ok(#lines <= plan_h - 1, "everything is visible")
   T.eq("─ Status  ■ waiting for you: review the change", status())
   T.eq({ " Step 1 of 2", "", " Planned Tasks", " ▶ 1. Fix add", " ○ 2. Document add", "" }, vim.list_slice(lines, 1, 6))
-  T.eq(7, row_of(" Possible Commands"))
+  T.eq(7, row_of(" Sherpa Commands"))
   T.ok(lines[8]:find("accept", 1, true), "the commands are right under their heading")
   for _, gone in ipairs({ "Progress", "|||", "fix calc", "calc.lua", "Change under review", "waiting for you" }) do
     T.eq(nil, plan_text():find(gone, 1, true), "not in the section: " .. gone)
@@ -87,7 +87,7 @@ T.test("sidebar: the bottom layout is still available", function()
   T.eq(require("sherpa.config").options.panel.height, api.nvim_win_get_height(panel.log_win))
   T.ok(plan_text():find("Step 1 of 2", 1, true))
   T.ok(status():find("Status  ■ waiting for you", 1, true))
-  T.ok(row_of(" Planned Tasks") < row_of(" Possible Commands"))
+  T.ok(row_of(" Planned Tasks") < row_of(" Sherpa Commands"))
 end)
 
 T.test("status: the live state is in the title and counts while the agent works", function()
@@ -97,7 +97,7 @@ T.test("status: the live state is in the title and counts while the agent works"
   sherpa.start("fix calc")
   local s = H.session()
   T.eq("─ Status  ● planning (0s)", status())
-  T.eq({ "", " Possible Commands" }, vim.list_slice(panel.plan_lines(), 1, 2), "nothing is said about a missing plan")
+  T.eq({ "", " Sherpa Commands" }, vim.list_slice(panel.plan_lines(), 1, 2), "nothing is said about a missing plan")
   s.busy.started = s.busy.started - 21000
   T.wait(function()
     return status() == "─ Status  ● planning (22s)"
@@ -128,7 +128,7 @@ T.test("tasks: the proposed plan is task 0 only while it waits for acceptance", 
   sherpa.start("fix calc")
   T.eq(nil, plan_text():find("Planned Tasks", 1, true), "no heading without tasks")
   local s = H.idle()
-  local want = { "", " Planned Tasks", zero, " ○ 1. Fix add", " ○ 2. Document add", "", " Possible Commands" }
+  local want = { "", " Planned Tasks", zero, " ○ 1. Fix add", " ○ 2. Document add", "", " Sherpa Commands" }
   T.eq(want, vim.list_slice(panel.plan_lines(), 1, 7))
   T.eq(nil, plan_text():find("Step ", 1, true), "no current step yet")
   s:ask("why?")
@@ -187,7 +187,7 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
   local plan_h, log_h = api.nvim_win_get_height(panel.plan_win), api.nvim_win_get_height(panel.log_win)
   T.ok(plan_h > log_h, "the tasks get more room while they are reviewed")
   T.ok(log_h >= math.floor((plan_h + log_h) / 3), "and the log keeps a third")
-  T.eq(1, row_of(" Possible Commands"), "a list that has to scroll goes below the commands")
+  T.eq(1, row_of(" Sherpa Commands"), "a list that has to scroll goes below the commands")
   row_of(" Planned Tasks  (30, scroll to see all)")
   resize(24)
   local text = plan_text():gsub("%s+", " ")
@@ -247,6 +247,7 @@ end)
 
 T.test("sidebar: a short terminal gets a compact summary and keeps room for the log", function()
   H.fixture()
+  panel.width = 33 -- narrow, so the commands take several rows
   vim.cmd.edit("calc.lua")
   local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
   local full = #panel.plan_lines()
@@ -261,7 +262,7 @@ T.test("sidebar: a short terminal gets a compact summary and keeps room for the 
   local text = plan_text()
   T.ok(status():find("waiting for you", 1, true), "the state stays")
   T.ok(text:find("▶ 1. Fix add", 1, true), "the current step stays")
-  T.eq(row_of(" Possible Commands") + 1, row_of(panel.plan_lines()[#panel.plan_lines() - 2]), "the commands stay under their heading")
+  T.eq(row_of(" Sherpa Commands") + 1, row_of(panel.plan_lines()[#panel.plan_lines() - 2]), "the commands stay under their heading")
   T.ok(text:find("accept", 1, true))
   T.eq(nil, text:find("2. Document add", 1, true))
 
@@ -324,7 +325,7 @@ T.test("activity: full history scrolls, updates keep the reader's place", functi
   vim.cmd("normal! zt")
   local view = vim.fn.winsaveview()
   s:log("agent", "something new")
-  s:log("activity", "Read calc.lua")
+  s:log("system", "Paused.")
   s:refresh()
   local now = vim.fn.winsaveview()
   T.eq({ view.lnum, view.topline }, { now.lnum, now.topline }, "new output does not move a reader who scrolled back")
@@ -376,7 +377,7 @@ T.test("activity: step headers, spacing and dividers", function()
       rules[m[2] + 1] = true
     end
   end
-  for _, header in ipairs({ "Plan", "Step 1/2  Fix add", "Step 2/2  Document add" }) do
+  for _, header in ipairs({ "Step 1/2  Fix add", "Step 2/2  Document add" }) do
     local i = at(header)
     T.eq("", lines[i - 1], "blank line above " .. header)
     T.ok(rules[i + 1], "a divider under " .. header)
@@ -387,6 +388,29 @@ T.test("activity: step headers, spacing and dividers", function()
   local proposed = at("  Plan proposed: Fix add and document it.")
   T.eq("  Review the plan, then accept it or ask for a revision.", lines[proposed + 1], "the summary and the prompt are kept")
   T.eq(nil, H.log():find("1. Fix add", 1, true), "the tasks are only listed under Planned Tasks")
+end)
+
+T.test("activity: a plan is an ordinary message, without a header or a divider", function()
+  H.fixture()
+  H.script({ plan = { H.plan }, replan = { H.plan } })
+  sherpa.start("fix calc")
+  local s = H.idle()
+  s:revise("shorter")
+  H.idle()
+  s:replan("other order")
+  H.idle()
+  local plan = { "", "Agent", "  Plan proposed: Fix add and document it.", "  Review the plan, then accept it or ask for a revision." }
+  local want = { "You", "  Goal: fix calc", "", "Agent", "  Got it. Working on a plan for the calc fix." }
+  vim.list_extend(want, plan)
+  vim.list_extend(want, { "", "You", "  Revise the plan: shorter" })
+  vim.list_extend(want, plan)
+  vim.list_extend(want, { "", "You", "  Replan: other order" })
+  vim.list_extend(want, plan)
+  T.eq(want, panel.log_lines())
+  for _, m in ipairs(api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
+    T.eq(nil, m[4].virt_text, "no divider")
+  end
+  T.ok(row_of(" Planned Tasks"), "the tasks stay in the lower window")
 end)
 
 T.test("prompts: completion and ghost text are off in every Sherpa prompt, and only there", function()
@@ -455,7 +479,7 @@ T.test("bindings: one key moves forward, and no hints for removed keys", functio
   T.ok(vim.tbl_contains(vim.fn.getcompletion("Sherpa ", "cmdline"), "replan"), "the commands are still there")
 end)
 
-T.test("labels: the UI says Agent, and Sherpa only in commands and user text", function()
+T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in commands and user text", function()
   H.fixture()
   vim.g.mapleader = " "
   vim.cmd.edit("calc.lua")
@@ -476,7 +500,7 @@ T.test("labels: the UI says Agent, and Sherpa only in commands and user text", f
   float(sherpa.start, "Agent: what do you want to build or change?")
   sherpa.start("teach Sherpa to add")
   local s = H.idle()
-  T.eq("─ Agent", H.title(panel.log_win))
+  T.eq("─ Comms", H.title(panel.log_win))
   float(sherpa.revise, "Agent: what should change?")
   float(sherpa.replan, "Agent: why replan? (may be empty)")
   float(sherpa.ask, "Ask Agent about calc.lua:1")
@@ -509,7 +533,8 @@ T.test("labels: the UI says Agent, and Sherpa only in commands and user text", f
     seen[#seen + 1] = (m.lhs or ""):find("^ a") and m.desc or nil
   end
   for _, text in ipairs(seen) do
-    local rest = text:gsub(":Sherpa", ""):gsub("teach Sherpa to add", "")
+    -- The one heading that has the name on purpose.
+    local rest = (text == " Sherpa Commands" and "" or text):gsub(":Sherpa", ""):gsub("teach Sherpa to add", "")
     T.eq(nil, rest:find("Sherpa", 1, true), "old label in: " .. text)
   end
 end)

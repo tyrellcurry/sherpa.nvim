@@ -35,6 +35,7 @@ function T.test(name, fn)
       sherpa.session = nil
     end
     require("sherpa.panel").close()
+    require("sherpa.panel").width = nil -- a width kept by one test is not for the next
     vim.cmd("silent! %bwipeout!")
     vim.cmd("silent! only")
   end)

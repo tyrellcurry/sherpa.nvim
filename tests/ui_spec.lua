@@ -60,23 +60,19 @@ T.test("nav: explore mode never follows", function()
   T.ok(table.concat(panel.plan_lines(), "\n"):find("Follow: off", 1, true))
 end)
 
-T.test("nav: explore a file from the activity log and jump back", function()
+T.test("nav: open the file of a change from the log and jump back", function()
   local dir = H.fixture()
   vim.fn.writefile({ "one" }, dir .. "/notes.txt")
   vim.cmd.edit("notes.txt")
   local win, notes = api.nvim_get_current_win(), api.nvim_get_current_buf()
-  H.script({
-    plan = { { activity = { { text = "Read calc.lua", file = dir .. "/calc.lua" } }, response = H.plan } },
-  })
-  sherpa.start("fix calc")
-  H.idle()
+  H.to_change({ plan = { H.plan }, step = { H.fix } }, { follow = false })
   local row
   for i, l in ipairs(panel.log_lines()) do
-    if l:find("Read calc.lua", 1, true) then
+    if l:find("calc.lua:4 is waiting for your review", 1, true) then
       row = i
     end
   end
-  T.ok(row, "activity is logged live")
+  T.ok(row, "the change is named in the log")
   api.nvim_set_current_win(panel.log_win)
   api.nvim_win_set_cursor(panel.log_win, { row, 0 })
   keys("<CR>")

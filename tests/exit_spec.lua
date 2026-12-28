@@ -53,7 +53,7 @@ T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", 
   local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } }, { mappings = { prefix = "<leader>a" } })
   s:accept()
   H.idle()
-  for _, how in ipairs({ "<Esc>", "c", "q", "<CR>" }) do
+  for _, how in ipairs({ "<Esc>", "<CR>", "jjkk<CR>", "jj<Esc>" }) do
     keys(" ax")
     T.ok(in_float(), "dialog opened")
     local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
@@ -72,6 +72,102 @@ T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", 
   end
 end)
 
+--- The option rows that are highlighted as the selection.
+local function selected(group)
+  local ns = api.nvim_get_namespaces().sherpa_input
+  local out = {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })) do
+    if m[4].line_hl_group == (group or "PmenuSel") then
+      out[#out + 1] = api.nvim_buf_get_lines(0, m[2], m[2] + 1, false)[1]:match("%S+")
+      T.eq({ m[2] + 1, 0 }, api.nvim_win_get_cursor(0), "the cursor is on the selected row")
+    else
+      T.eq("WarningMsg", m[4].line_hl_group, "no other row is styled as an option")
+    end
+  end
+  return table.concat(out, " ")
+end
+
+T.test("exit: the dialog only moves between the three choices", function()
+  H.fixture()
+  vim.g.mapleader = " "
+  vim.cmd.edit("calc.lua")
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix } }, { mappings = { prefix = "<leader>a" } })
+  sherpa.exit()
+  local win = api.nvim_get_current_win()
+  T.eq("Cancel", selected())
+  for _, move in ipairs({
+    { "k", "Cancel" },
+    { "j", "Exit" },
+    { "<Down>", "Nuke" },
+    { "j", "Nuke" },
+    { "<Up>", "Exit" },
+    { "k", "Cancel" },
+    { "<Down>", "Exit" },
+  }) do
+    keys(move[1])
+    T.eq(move[2], selected(), move[1])
+  end
+
+  -- With Exit selected, nothing else moves, selects, confirms or closes.
+  for c = 33, 126 do
+    local key = string.char(c)
+    if not key:find("[jk:]") then
+      keys(key == "<" and "<lt>" or key)
+      T.eq(win, api.nvim_get_current_win(), key .. " does not close the dialog")
+      T.eq("Exit", selected(), key)
+      T.eq("n", api.nvim_get_mode().mode, key)
+    end
+  end
+  for _, key in ipairs({ "<Left>", "<Right>", "<Home>", "<End>", "<PageDown>", "<C-d>", "<C-f>", "<C-v>", "<Space>", "<Tab>", "<BS>", " aa" }) do
+    keys(key)
+    T.eq("Exit", selected(), key)
+  end
+  api.nvim_win_set_cursor(win, { 2, 9 })
+  vim.cmd("doautocmd CursorMoved")
+  T.eq("Exit", selected(), "a cursor moved in any other way is put back")
+
+  local footer = api.nvim_win_get_config(win).footer[1][1]
+  T.eq(" j/k or Up/Down select  <CR> confirm  <Esc> cancel ", footer)
+  keys("<Esc>")
+  vim.wait(30)
+  T.eq(false, api.nvim_win_is_valid(win))
+  T.eq("change_review", s.state)
+  T.ok(s.proposal)
+end)
+
+T.test("exit: the selected row is always told apart from the dialog", function()
+  H.fixture()
+  H.to_change({ plan = { H.plan }, step = { H.fix } })
+  local before = {}
+  for _, name in ipairs({ "PmenuSel", "Visual", "NormalFloat", "SherpaSelection" }) do
+    before[name] = api.nvim_get_hl(0, { name = name })
+  end
+  local function check(want, groups)
+    for name, def in pairs(groups) do
+      api.nvim_set_hl(0, name, def)
+    end
+    sherpa.exit()
+    T.eq("Cancel", selected(want))
+    keys("jj")
+    T.eq("Nuke", selected(want), "all three rows look the same when selected")
+    keys("<Esc>")
+    vim.wait(10)
+  end
+  vim.o.termguicolors = true
+  local ok, err = pcall(function()
+    check("PmenuSel", { NormalFloat = { bg = 0x3c3836 }, PmenuSel = { bg = 0x83a598 }, Visual = { bg = 0xffffff } })
+    check("Visual", { PmenuSel = { bg = 0x504945 } })
+    check("PmenuSel", { PmenuSel = { fg = 0xebdbb2, bg = 0x3c3836, reverse = true } })
+    check("SherpaReverse", { PmenuSel = { bg = 0x504945 }, Visual = { bg = 0x504945 } })
+    check("SherpaSelection", { SherpaSelection = { bg = 0x0000ff } })
+  end)
+  vim.o.termguicolors = false
+  for name, def in pairs(before) do
+    api.nvim_set_hl(0, name, def)
+  end
+  T.ok(ok, err)
+end)
+
 T.test("exit: Exit stops a running agent, drops the proposal and keeps accepted changes", function()
   local dir = H.fixture()
   vim.cmd.edit("calc.lua")
@@ -81,7 +177,7 @@ T.test("exit: Exit stops a running agent, drops the proposal and keeps accepted 
   T.ok(s.busy, "the agent is preparing the next change")
   sherpa.exit()
   T.ok(table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("The agent is running and will be stopped", 1, true))
-  keys("e")
+  keys("j<CR>")
   T.wait(function()
     return s.state == "stopped"
   end, "exit")
@@ -121,7 +217,7 @@ T.test("nuke: repeated accepts in one file are all taken back out", function()
   local s = two_accepts()
   T.eq("-- Adds two numbers.", H.read(dir .. "/calc.lua")[3])
   sherpa.exit()
-  keys("N")
+  keys("jj<CR>")
   T.wait(function()
     return s.state == "stopped"
   end, "nuke")
@@ -253,11 +349,11 @@ end
 local ENDS = {
   keep = function()
     sherpa.exit()
-    keys("e")
+    keys("j<CR>")
   end,
   nuke = function()
     sherpa.exit()
-    keys("N")
+    keys("jj<CR>")
   end,
   ["exit keep"] = function()
     vim.cmd("Sherpa exit keep")
@@ -283,7 +379,7 @@ T.test("exit ui: every way out closes the sidebar from every pane, idle or busy"
         api.nvim_win_set_cursor(win, { 5, 0 })
         local s = H.to_change({
           plan = { H.plan },
-          step = { H.fix, { delay = busy and 40 or 0, activity = { "late activity" }, response = H.doc } },
+          step = { H.fix, { delay = busy and 40 or 0, messages = { "late message" }, response = H.doc } },
         }, { follow = false })
         s:accept()
         if not busy then
@@ -324,7 +420,7 @@ end)
 
 T.test("exit ui: during planning, a question, a review and a revision", function()
   local slow = function(response)
-    return { delay = 40, activity = { "late activity" }, response = response }
+    return { delay = 40, messages = { "late message" }, response = response }
   end
   local answer, review = { type = "answer", text = "late" }, { type = "review", feedback = "late" }
   local turns = {
@@ -457,7 +553,7 @@ T.test("exit ui: Cancel and a refused Nuke leave everything where it is", functi
   for _, w in ipairs({ panel.log_win, panel.plan_win }) do
     api.nvim_set_current_win(w)
     sherpa.exit()
-    keys("N")
+    keys("jj<CR>")
     vim.wait(20)
     T.eq("change_review", s.state, "refused")
     T.eq(wins, api.nvim_list_wins())
