@@ -4,25 +4,33 @@
 INTRODUCTION                                                          *sherpa*
 
 Sherpa drives a local agent CLI in read-only mode. The agent plans, pauses for
-your decisions, and proposes one change at a time as an inline diff. Nothing is
-applied until you accept it. See README.md for installation and a walkthrough.
+your decisions, and proposes one change at a time, in the file itself, as text
+that you can edit. Nothing is written until you accept it. You talk to the
+agent in a chat next to your code. See README.md for installation and a
+walkthrough.
+
+    <leader>ss  start          <leader>sa  go on: accept, review, answer
+    <leader>sc  chat           <leader>sq  exit
+
+Coming from the version with <leader>a mappings: |sherpa-migration|.
 
 ==============================================================================
 REQUIREMENTS                                            *sherpa-requirements*
 
-Neovim 0.10 or newer, and nothing else for Sherpa itself: no other plugin and no
-plugin manager.
+Neovim 0.10 or newer, and nothing else for Sherpa itself: no other plugin and
+no plugin manager.
 
 For real work it needs one agent CLI on your PATH, already logged in: `claude`
-(the default) or `codex`, or a command of your own. The "fake" provider runs a
-demo session without any.
+(the default) or `codex`, or a command of your own. Choose it, the model and
+the effort in |sherpa-settings|. The "fake" provider runs a demo session
+without any.
 
 INSTALLATION WITHOUT A PLUGIN MANAGER                        *sherpa-install*
 
 Sherpa is a native package, see |packages|. Clone it into >
     ~/.local/share/nvim/site/pack/sherpa/start/sherpa.nvim
 <and call `require("sherpa").setup({})` in your |init.lua|. The leader key is a
-backslash unless you set |mapleader| before that, so `<leader>as` is `\as`.
+backslash unless you set |mapleader| before that, so `<leader>ss` is `\ss`.
 
 ==============================================================================
 SETUP                                                          *sherpa-setup*
@@ -30,6 +38,8 @@ SETUP                                                          *sherpa-setup*
 >lua
     require("sherpa").setup({
       provider = "claude",          -- "claude", "codex", "fake" or your own
+      model = nil,                  -- without one your CLI decides
+      effort = nil,                 -- without one your CLI decides
       timeout_ms = 300000,
       follow = true,
       write_on_accept = true,
@@ -38,49 +48,57 @@ SETUP                                                          *sherpa-setup*
         width = 56,                 -- sidebar width, at most half the screen
         height = 14, plan_width = 48,  -- only for position = "bottom"
       },
-      mappings = { prefix = "<leader>a" },  -- false disables mappings
+      mappings = { prefix = "<leader>s" },  -- false disables mappings
     })
 <
-Calling setup() is optional. Without it the |:Sherpa| command works with the
-defaults and no mappings are defined.
+Calling setup() is optional. Without it |:Sherpa| starts a session with the
+defaults, and only <leader>ss is not mapped.
 
+With lazy.nvim, load it on that one key: >lua
+    keys = { { "<leader>ss", "<Cmd>Sherpa start<CR>", desc = "Sherpa" } },
+<
 ==============================================================================
 COMMANDS                                                    *sherpa-commands*
 
                                                                     *:Sherpa*
 :Sherpa start [goal]     Start a session in the current working directory.
-:Sherpa accept           Move forward: accept the plan or apply the change
-                         under review, open the pending decision, or continue
-                         after a pause.
-:[range]Sherpa ask [q]   Ask a question, or say what should be different in the
-                         plan or the change under review, see |sherpa-ask|. The
-                         current line, or the range, is sent as context.
-:Sherpa revise [text]    Have the plan or the change revised, whatever the text
-                         reads like.
-:Sherpa next_chunk       Go to the next chunk of the change under review, also in
-                         edit mode, and around the end of the file.
-:Sherpa prev_chunk       Go to the previous chunk.
-:Sherpa edit             Toggle edit mode, see |sherpa-edit|.
-:Sherpa discard          Drop the change or the plan. Nothing is applied.
-:Sherpa cancel           Kill the running agent turn.
+                         Without a goal the message box opens in Comms and no
+                         agent runs until you send something. In a running
+                         session: go to Comms.
+:[range]Sherpa chat [text]
+                         Open the message box, or send [text], see
+                         |sherpa-chat|. The current line, or the range, is
+                         sent as context. `:Sherpa ask` is the same.
+:Sherpa accept           Do what the Overview says is next: accept the plan or
+                         the change under review, send your edits of it for a
+                         review, open the pending decision, or continue after
+                         a pause. A change that is not in view is shown first.
 :Sherpa exit [keep|nuke] End the session, see |sherpa-exit|. Without an
                          argument a dialog asks first.
+
+:Sherpa revise [text]    Have the plan or the change revised, whatever the
+                         text reads like.
+:Sherpa next_chunk       Go to the next chunk of the change under review,
+                         around the end of the file.
+:Sherpa prev_chunk       Go to the previous chunk.
+:Sherpa discard          Drop the change or the plan. Nothing is applied. Asks
+                         first when you edited it.
+:Sherpa cancel           Kill the running agent turn.
 :Sherpa activity         Move into the Comms panel, or back to the code
                          when you are already in it.
 :Sherpa panel            Show or hide the sidebar.
-:Sherpa next             Continue after a pause, cancel or error, or
-                         regenerate a stale change.
+:Sherpa next             Continue after a pause, cancel or error.
 :Sherpa decide [answer]  Answer the pending decision with an option number or
                          free text. Without an argument a prompt opens.
 :Sherpa replan [reason]  Plan the remaining work again. Done steps are kept.
 :Sherpa goto             Jump to the change under review.
 :Sherpa back             Jump back to the view before the last jump.
-:Sherpa follow [on|off]  Set or toggle follow mode. When it is on, a new change
-                         is shown in the code window unless you moved there
-                         while the agent worked. Moving in the sidebar does
-                         not count, and the focus stays where it is.
-:Sherpa stop             End the session at once. Accepted changes stay and the
-                         sidebar closes.
+:Sherpa follow [on|off]  Set or toggle follow mode. When it is on, a new
+                         change is shown in the code window unless you moved
+                         there while the agent worked. Moving in the sidebar
+                         does not count, and the focus stays where it is.
+:Sherpa stop             End the session at once. Accepted changes stay and
+                         the sidebar closes.
 :Sherpa status           Print the session state.
 :Sherpa                  Start a session, or show or hide the sidebar of the
                          running one.
@@ -88,31 +106,71 @@ COMMANDS                                                    *sherpa-commands*
 ==============================================================================
 MAPPINGS                                                    *sherpa-mappings*
 
-With the default prefix `<leader>a`:
+With the default prefix `<leader>s`:
 
-    <leader>as  start        <leader>ae  edit (toggle)
-    <leader>aa  accept       <leader>ad  discard
-    <leader>aq  ask or       <leader>ac  cancel the agent
-                revise (n, x)
-    <leader>an  next chunk   <leader>ap  previous chunk
-    <leader>ax  exit
+    <leader>ss  start a session, or go to Comms in the running one
+    <leader>sc  chat, about the line or the selection (n, x)
+    <leader>sa  accept, see |:Sherpa|
+    <leader>sq  exit, after a dialog
 
-A count before <leader>an or <leader>ap goes that many chunks further.
+setup() maps only <leader>ss. The other three are there while a session is
+open. The other commands have no default key; map them yourself if you want
+one: >lua
+    vim.keymap.set("n", "]s", "<Cmd>Sherpa next_chunk<CR>")
+<
+Keys that you have mapped are never replaced or removed, also when only one
+buffer has them. The sidebar then shows the command instead of the key, and
+`:checkhealth sherpa` lists them.
 
-Nothing else is mapped. The other commands have no default key; map them
-yourself if you want one. Keys that are already mapped when setup() runs are
-not replaced. They are listed by `:checkhealth sherpa`.
+==============================================================================
+CHAT                                                *sherpa-chat* *sherpa-ask*
 
-Prompts: <CR> sends, <C-j> inserts a newline, <Esc> in normal mode cancels.
-Completion menus and ghost text are switched off inside Sherpa prompts only.
+The message box is at the bottom of Comms and grows to eight rows. In it:
 
-                                                                 *sherpa-ask*
-While a plan or a change is under review, `:Sherpa ask` takes questions and
-requests. The agent decides which one it is. A question gets an answer in Comms
-and leaves the proposal alone. A clear request for something different gets a new
-proposal, which is not applied until you accept it. What could be either is
-treated as a question. A new proposal never replaces one that you edited by hand
-while the agent was working. In every other state a message is a question.
+    <CR>         send, and go back to the code
+    <C-j>        new line
+    <Esc>        close the box. The text is still there when you open it again
+    <C-p> <C-n>  earlier and later messages of this session
+    <Tab>        |sherpa-settings|, only before the first message
+
+Its title says which line or selection the message is about. Completion menus
+and ghost text are switched off inside Sherpa prompts only.
+
+Say anything, at any time. The agent decides what it is, and asks back when it
+can be read in more than one way. Nothing in the chat ever applies a change.
+
+    A question        gets an answer in Comms. The proposal stays as it is.
+    A request         gets a new version of the change or the plan, which
+                      waits for you like the first one. It never replaces one
+                      that you edited while the agent was working.
+    A decision        can be answered by its number or in words.
+    Another scope     gets a new plan for the rest. Finished tasks are kept.
+                      Discard it and the plan before it is back.
+    Dropping it       is confirmed by you first.
+
+A message while the agent works stops that turn. The agent then does the same
+work with your message in mind, or answers you and starts it again.
+
+==============================================================================
+AGENT SETTINGS                                              *sherpa-settings*
+
+<Tab> in the message box of a new session opens provider, model and effort.
+j and k move, <CR> changes a row and <Esc> goes back to your message. After
+the first message the agent of a session does not change.
+
+"CLI default" passes no flag: your CLI uses the model and the effort it is
+configured with. "Other model ID" takes any model. The models of Codex, and
+the efforts of each, come from the list its CLI keeps in $CODEX_HOME or
+~/.codex.
+
+"Set as default" saves the selection for every new session in every project,
+in `stdpath("state")/sherpa/settings.json`. It wins over setup(). Turn it off
+again, or delete the file, to go back to setup(). Without it the selection is
+for this session only. The file has the three names and nothing else: Sherpa
+never reads or stores a login or a key.
+
+A selection is passed on as `--model` and `--effort`, in the place of the ones
+in the `cmd` of the provider.
 
 ==============================================================================
 SIDEBAR                                                      *sherpa-sidebar*
@@ -122,12 +180,14 @@ A full height split on the right made of two ordinary windows. From the top:
     Comms               the scrollable conversation, the upper 60 percent
     Overview            the lower 40 percent, whatever is in it:
       Planned Tasks     the whole scope as short numbered tasks
-      Commands          the keys that apply right now
+      Commands          the keys that apply right now and what they do
       Status            the live state, always at the bottom, in a rule
                         like the titles: "─ Status  ● planning (22s) ───"
 
-There is one blank row under each title and one above the bottom border of Comms,
-also when the text scrolls.
+The title of the Overview shows the agent, the model and the effort.
+
+There is one blank row under each title and one above the bottom border of
+Comms, also when the text scrolls.
 
 While a proposed plan waits for you, the tasks start with
 "○ 0. Plan, waiting for your approval". It goes away when you accept the plan.
@@ -135,11 +195,12 @@ Comms has the summary, not the tasks.
 
                                                         *sherpa-sidebar-tasks*
 There is one task per distinct area and one "Update tests" task for all test
-work. A task may take several changes, each with its own approval. The last task
-is always "Final Review": the agent checks the diff of everything that was
-applied, and the files, against the goal. The session is done when it passes.
-The outcome says what was not verified, because the agent runs nothing. If the
-review finds issues the session pauses, and |:Sherpa| accept asks for a fix.
+work. A task may take several changes, each with its own approval. The last
+task is always "Final Review": the agent checks the diff of everything that
+was applied, and the files, against the goal. The session is done when it
+passes. The outcome says what was not verified, because the agent runs
+nothing. If the review finds issues the session pauses, and |:Sherpa| accept
+asks for a fix.
 
                                                         *sherpa-sidebar-comms*
 Comms is dialogue only: what you and the agent say, decisions, proposals and
@@ -167,9 +228,9 @@ indentation of a message is only drawn: it is not selected or yanked.
 The section with the cursor has a heavy border in an accent color of your
 colorscheme, and gets its normal one back when you leave it. The accent is the
 first of Title, Special, Function, DiagnosticInfo, Identifier and Statement
-that differs from WinSeparator and Normal. It is picked again on |ColorScheme|.
-Define SherpaBorderFocus or SherpaBorder to choose it yourself. Only options
-local to the sidebar windows are set.
+that differs from WinSeparator and Normal. It is picked again on
+|ColorScheme|. Define SherpaBorderFocus or SherpaBorder to choose it yourself.
+Only options local to the sidebar windows are set.
 
 Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 
@@ -179,41 +240,55 @@ Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
     j k     down and up by one displayed row, or [count] of them, in Normal
             and Visual mode. <Down> and <Up> do the same.
 
-Both sections are read-only. Select, yank and search as usual: a line that wraps
-is one line of text. After an operator j and k take whole lines.
+Both sections are read-only. Select, yank and search as usual: a line that
+wraps is one line of text. After an operator j and k take whole lines.
 
-Every new Agent message is shown when it arrives, wherever Comms is scrolled to
-and also with the cursor in it: all of it if it fits, or else its end. The focus
-stays where it is. While you select, yank, search or type a command in Comms the
-message waits until you are done. Other entries are followed only while the
-cursor is on the last line. When you have scrolled back they do not move your
-view, and the title shows that there is more below. The loading bar and the
-clock in Status never move it. Resize the sidebar like any window; the width is kept.
-The heights go back to 60 and 40 percent whenever the size changes and keep your
-place in the log. When the Overview is too short for its content it lists only the
-tasks around the current one and drops its blank rows. A plan that waits for
-approval is always listed whole: it scrolls, with the commands and Status pinned
-below it.
+Every new Agent message is shown when it arrives, wherever Comms is scrolled
+to and also with the cursor in it: all of it if it fits, or else its end. The
+focus stays where it is. While you select, yank, search or type a command in
+Comms the message waits until you are done. Other entries are followed only
+while the cursor is on the last line. When you have scrolled back they do not
+move your view, and the title shows that there is more below. The loading bar
+and the clock in Status never move it. Resize the sidebar like any window; the
+width is kept. The heights go back to 60 and 40 percent whenever the size
+changes and keep your place in the log. When the Overview is too short for its
+content it lists only the tasks around the current one and drops its blank
+rows. A plan that waits for approval is always listed whole: it scrolls, with
+the commands and Status pinned below it.
 
 ==============================================================================
-EDIT MODE                                                       *sherpa-edit*
+THE CHANGE UNDER REVIEW                       *sherpa-change* *sherpa-edit*
 
-`:Sherpa edit` puts the proposal into the real buffer, in the window and at the
-position you are at, so you edit it with everything the buffer normally has.
-An EDIT badge stays in the top right corner. An orange `+` in the gutter marks
-lines that differ from the file, an orange fill marks lines you changed.
+A proposed change is put into the real buffer of its file:
 
-`:Sherpa edit` again finishes: the buffer is restored, the preview shows your
-version and the agent reviews it. Accepting is still a separate step.
+    green, `+`     added lines, ordinary text that you can edit
+    red, `-`       removed lines, only drawn above the place they were in
+    orange         what you changed in the proposal, as you type
 
-While edit mode lasts, writing the buffer is refused. When it ends, in any
-way, the original text, its unsaved state and its undo history are put back.
+A badge in a corner without text says what <leader>sa does. Syntax, motions,
+undo and your mappings work as always. There is no edit mode.
+
+Your edits are noticed by themselves. <leader>sa then sends your version to
+the agent for a review, and accepts it the next time. Editing it further after
+the review asks for another one. Undo back to the proposal needs none.
+
+Until you accept, the text is not part of the file:
+
+- Writing the buffer is refused, also by |:wall|, |:xit| and autosave plugins.
+  A write with |:noautocmd| cannot be refused. Sherpa then says that the file
+  changed on disk.
+- However the review ends, the text that the file had is put back, with its
+  unsaved changes and its undo history.
+- Quitting Neovim with edits of yours in a change is refused like with any
+  other modified buffer. `:qa!` drops them. A change without edits is just
+  taken out.
+- After `:e!` or `:bdelete!` <leader>sa puts the change back, with your edits.
 
 ==============================================================================
 EXIT                                                            *sherpa-exit*
 
-`:Sherpa exit` opens a dialog. It says how many changes were accepted and warns
-about work that would be lost. Sessions are not saved.
+`:Sherpa exit` opens a dialog. It says how many changes were accepted and
+warns about work that would be lost. Sessions are not saved.
 
     Cancel        Keep the session running.
     Save & Exit   End the session. Accepted changes are saved, except
@@ -221,8 +296,8 @@ about work that would be lost. Sessions are not saved.
     Nuke          End the session. All changes it made are discarded: the
                   accepted ones are taken back out of your files.
 
-It starts on Cancel. j and k, or <Down> and <Up>, move the highlighted row, <CR>
-confirms it and <Esc> cancels. There are no shortcuts for the choices.
+It starts on Cancel. j and k, or <Down> and <Up>, move the highlighted row,
+<CR> confirms it and <Esc> cancels. There are no shortcuts for the choices.
 
 Save & Exit, Nuke and |:Sherpa| stop close every Sherpa window and put the
 cursor back in the code. Cancel and a refused Nuke leave them as they are.
@@ -239,10 +314,13 @@ SAFETY                                                        *sherpa-safety*
 - The agent runs read-only. Only accepting a change, or Nuke reverting one,
   changes a file for good.
 - Paths outside the working directory are rejected.
-- A change whose buffer text changed after it was generated is stale and is
-  never applied. Undo your edit, or use `:Sherpa next` to regenerate it.
+- A file that changed on disk is never overwritten. `:Sherpa accept` puts the
+  change on top of the new text, still as a proposal. Where they overlap the
+  agent makes a new one.
 - A buffer that already had unsaved changes is not written on accept.
 - Accepting is one undo step.
+- Your version of a change is only dropped after you confirmed it, or with
+  `:qa!`.
 
 ==============================================================================
 HIGHLIGHTS                                                *sherpa-highlights*
@@ -265,7 +343,30 @@ SherpaBorder, SherpaBorderFocus. See |sherpa-sidebar-border|.
 SherpaSelection, the selected row of the exit dialog. Otherwise PmenuSel or
 Visual, or reversed colors if those are too close to the background.
 
-Edit mode colors, orange mixed into the Normal background:
-SherpaEditSign, SherpaUserEdit, SherpaEditBadge, SherpaEditHint.
+The change under review. The badge, and orange for what you edited, mixed into
+the Normal background:
+SherpaBadge, SherpaBadgeHint, SherpaEditSign, SherpaUserEdit, SherpaEditBadge,
+SherpaEditHint.
+
+==============================================================================
+MIGRATION                                                  *sherpa-migration*
+
+From the version with <leader>a mappings and edit mode:
+
+    <leader>as      <leader>ss
+    <leader>aa      <leader>sa
+    <leader>aq      <leader>sc
+    <leader>ax      <leader>sq
+    <leader>ae      not needed, edit the change where it is
+    <leader>ad      `:Sherpa discard`, or say so in the chat
+    <leader>ac      `:Sherpa cancel`, or send a message
+    <leader>an ap   `:Sherpa next_chunk` and `:Sherpa prev_chunk`
+
+- With lazy.nvim replace the <leader>a entry in `keys`, see |sherpa-setup|.
+  The old one loads the plugin on a prefix without mappings, and <leader>ss is
+  then Neovim's own |s|.
+- `mappings = { prefix = "<leader>a" }` keeps the old prefix.
+- No model is passed to the CLI any more unless you choose one.
+- `:Sherpa ask` is `:Sherpa chat`. `:Sherpa edit` only goes to the change.
 
  vim:tw=78:ts=8:ft=help:norl:
