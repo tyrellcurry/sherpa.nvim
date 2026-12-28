@@ -6,13 +6,13 @@ INTRODUCTION                                                          *sherpa*
 Sherpa drives a local agent CLI in read-only mode. The agent plans, pauses for
 your decisions, and proposes one change at a time, in the file itself, as text
 that you can edit. Nothing is written until you accept it. You talk to the
-agent in a chat next to your code. See README.md for installation and a
+agent in a Message box next to your code. See README.md for installation and a
 walkthrough.
 
-    <leader>ss  start          <leader>sa  go on: accept, review, answer
-    <leader>sc  chat           <leader>sq  exit
+    <leader>ss  start    <leader>sa  go on: accept, review, answer
+                         <leader>sq  exit
 
-Coming from the version with <leader>a mappings: |sherpa-migration|.
+Coming from an earlier version: |sherpa-migration|.
 
 ==============================================================================
 REQUIREMENTS                                            *sherpa-requirements*
@@ -62,13 +62,14 @@ COMMANDS                                                    *sherpa-commands*
 
                                                                     *:Sherpa*
 :Sherpa start [goal]     Start a session in the current working directory.
-                         Without a goal the message box opens in Comms and no
-                         agent runs until you send something. In a running
-                         session: go to Comms.
+                         Without a goal you write it in the Message box, and
+                         no agent runs until you send it. In a session that is
+                         open: show the sidebar again if it is hidden. The
+                         focus stays where it is.
 :[range]Sherpa chat [text]
-                         Open the message box, or send [text], see
-                         |sherpa-chat|. The current line, or the range, is
-                         sent as context. `:Sherpa ask` is the same.
+                         Go to the Message box to write about the current line
+                         or the range, or send [text] about it at once, see
+                         |sherpa-chat|. `:Sherpa ask` is the same.
 :Sherpa accept           Do what the Overview says is next: accept the plan or
                          the change under review, send your edits of it for a
                          review, open the pending decision, or continue after
@@ -84,8 +85,8 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa discard          Drop the change or the plan. Nothing is applied. Asks
                          first when you edited it.
 :Sherpa cancel           Kill the running agent turn.
-:Sherpa activity         Move into the Comms panel, or back to the code
-                         when you are already in it.
+:Sherpa activity         Move into Chat, or back to the code when you are
+                         already in it.
 :Sherpa panel            Show or hide the sidebar.
 :Sherpa next             Continue after a pause, cancel or error.
 :Sherpa decide [answer]  Answer the pending decision with an option number or
@@ -108,12 +109,11 @@ MAPPINGS                                                    *sherpa-mappings*
 
 With the default prefix `<leader>s`:
 
-    <leader>ss  start a session, or go to Comms in the running one
-    <leader>sc  chat, about the line or the selection (n, x)
+    <leader>ss  start a session
     <leader>sa  accept, see |:Sherpa|
     <leader>sq  exit, after a dialog
 
-setup() maps only <leader>ss. The other three are there while a session is
+setup() maps only <leader>ss. The other two are there while a session is
 open. The other commands have no default key; map them yourself if you want
 one: >lua
     vim.keymap.set("n", "]s", "<Cmd>Sherpa next_chunk<CR>")
@@ -125,21 +125,36 @@ buffer has them. The sidebar then shows the command instead of the key, and
 ==============================================================================
 CHAT                                                *sherpa-chat* *sherpa-ask*
 
-The message box is at the bottom of Comms and grows to eight rows. In it:
+                                                              *sherpa-message*
+The Message box is between Chat and the Overview for as long as the session is
+open, also after you send and while the agent works. It is an ordinary window
+with an ordinary buffer: go there with |CTRL-W_j| and |CTRL-W_k| or your own
+window mappings, and write with |i|. All modes, registers, undo and your
+mappings work as usual, and <Esc> only goes to Normal mode. It grows to eight
+rows. Its own keys:
 
-    <CR>         send, and go back to the code
-    <C-j>        new line
-    <Esc>        close the box. The text is still there when you open it again
-    <C-p> <C-n>  earlier and later messages of this session
+    <CR>         send, in Insert and Normal mode. You stay in the box, in
+                 Normal mode
+    <C-j>        new line, in Insert mode
+    <C-p> <C-n>  earlier and later messages of this session, in Insert mode
     <Tab>        |sherpa-settings|, only before the first message
 
-Its title says which line or selection the message is about. Completion menus
-and ghost text are switched off inside Sherpa prompts only.
+The draft and its cursor stay when you go to another window, when a reply
+arrives and when the sidebar is hidden. If you close the window with |:q|,
+`:Sherpa chat` brings it back with the draft.
+
+To write about certain lines, select them and type `:Sherpa chat`. The title of
+the box then says which, such as "calc.lua:3-5", and they stay with the draft
+until you select something else. What you write without that has no lines
+attached. There is no default key for it, but you can map one: >lua
+    vim.keymap.set({ "n", "x" }, "<leader>sv", ":Sherpa chat<CR>")
+<
+Completion menus and ghost text are switched off inside Sherpa prompts only.
 
 Say anything, at any time. The agent decides what it is, and asks back when it
 can be read in more than one way. Nothing in the chat ever applies a change.
 
-    A question        gets an answer in Comms. The proposal stays as it is.
+    A question        gets an answer in Chat. The proposal stays as it is.
     A request         gets a new version of the change or the plan, which
                       waits for you like the first one. It never replaces one
                       that you edited while the agent was working.
@@ -154,9 +169,9 @@ work with your message in mind, or answers you and starts it again.
 ==============================================================================
 AGENT SETTINGS                                              *sherpa-settings*
 
-<Tab> in the message box of a new session opens provider, model and effort.
-j and k move, <CR> changes a row and <Esc> goes back to your message. After
-the first message the agent of a session does not change.
+<Tab> in the Message box of a new session opens provider, model and effort.
+j and k move, <CR> changes a row, and <Esc>, "save and exit", goes back to
+your draft. After the first message the agent of a session does not change.
 
 "CLI default" passes no flag: your CLI uses the model and the effort it is
 configured with. "Other model ID" takes any model. The models of Codex, and
@@ -175,9 +190,11 @@ in the `cmd` of the provider.
 ==============================================================================
 SIDEBAR                                                      *sherpa-sidebar*
 
-A full height split on the right made of two ordinary windows. From the top:
+A full height split on the right made of three ordinary windows. From the top:
 
-    Comms               the scrollable conversation, the upper 60 percent
+    Chat                the scrollable conversation, with the height that the
+                        other two leave
+    Message             the box you write in, see |sherpa-message|
     Overview            the lower 40 percent, whatever is in it:
       Planned Tasks     the whole scope as short numbered tasks
       Commands          the keys that apply right now and what they do
@@ -186,12 +203,12 @@ A full height split on the right made of two ordinary windows. From the top:
 
 The title of the Overview shows the agent, the model and the effort.
 
-There is one blank row under each title and one above the bottom border of
-Comms, also when the text scrolls.
+There is one blank row under the titles of Chat and the Overview and one below
+Chat, also when the text scrolls. Another one is below the Message box.
 
 While a proposed plan waits for you, the tasks start with
 "○ 0. Plan, waiting for your approval". It goes away when you accept the plan.
-Comms has the summary, not the tasks.
+Chat has the summary, not the tasks.
 
                                                         *sherpa-sidebar-tasks*
 There is one task per distinct area and one "Update tests" task for all test
@@ -202,8 +219,8 @@ passes. The outcome says what was not verified, because the agent runs
 nothing. If the review finds issues the session pauses, and |:Sherpa| accept
 asks for a fix.
 
-                                                        *sherpa-sidebar-comms*
-Comms is dialogue only: what you and the agent say, decisions, proposals and
+                                                        *sherpa-sidebar-chat*
+Chat is dialogue only: what you and the agent say, decisions, proposals and
 errors. What you type is logged as it is. Every other decision or command is
 one short entry of yours, such as "Accepted the plan." Moving around is not
 logged. Tool calls such as file reads, searches and commands are left out by
@@ -225,33 +242,37 @@ Only the code text is filled. A line that wraps is still one line to yank. The
 indentation of a message is only drawn: it is not selected or yanked.
 
                                                        *sherpa-sidebar-border*
-The section with the cursor has a heavy border in an accent color of your
-colorscheme, and gets its normal one back when you leave it. The accent is the
-first of Title, Special, Function, DiagnosticInfo, Identifier and Statement
-that differs from WinSeparator and Normal. It is picked again on
-|ColorScheme|. Define SherpaBorderFocus or SherpaBorder to choose it yourself.
+The section with the cursor has its border in an accent color of your
+colorscheme, for the Message box on all four sides, and gets its normal one
+back when you leave it. The accent is the first of Title, Special, Function,
+DiagnosticInfo, Identifier and Statement that differs from WinSeparator and
+Normal. It is picked again on |ColorScheme|. Define SherpaBorderFocus or
+SherpaBorder to choose it yourself.
 Only options local to the sidebar windows are set.
 
-Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
+Reach the sidebar with normal window commands or |:Sherpa| activity. In Normal
+mode <C-j> and <C-k> go to the section below and above, unless you have mapped
+them yourself. In Chat and the Overview:
 
     q       back to the window you came from
-    <CR>    open the file of the change named on this line (Comms)
+    <CR>    open the file of the change named on this line (Chat)
 
     j k     down and up by one displayed row, or [count] of them, in Normal
             and Visual mode. <Down> and <Up> do the same.
 
-Both sections are read-only. Select, yank and search as usual: a line that
-wraps is one line of text. After an operator j and k take whole lines.
+Chat and the Overview are read-only. Select, yank and search as usual: a line
+that wraps is one line of text. After an operator j and k take whole lines.
 
-Every new Agent message is shown when it arrives, wherever Comms is scrolled
+Every new Agent message is shown when it arrives, wherever Chat is scrolled
 to and also with the cursor in it: all of it if it fits, or else its end. The
 focus stays where it is. While you select, yank, search or type a command in
-Comms the message waits until you are done. Other entries are followed only
+Chat the message waits until you are done. Other entries are followed only
 while the cursor is on the last line. When you have scrolled back they do not
 move your view, and the title shows that there is more below. The loading bar
 and the clock in Status never move it. Resize the sidebar like any window; the
-width is kept. The heights go back to 60 and 40 percent whenever the size
-changes and keep your place in the log. When the Overview is too short for its
+width is kept. The heights are set again whenever the size changes: 40 percent
+for the Overview, the rows of its text for the Message box, and the rest for
+Chat. Your place in the log is kept. When the Overview is too short for its
 content it lists only the tasks around the current one and drops its blank
 rows. A plan that waits for approval is always listed whole: it scrolls, with
 the commands and Status pinned below it.
@@ -335,7 +356,7 @@ Prompts and dialogs, the colors of FloatBorder, FloatTitle and FloatFooter
 without their background:
 SherpaFloatBorder, SherpaFloatTitle, SherpaFloatKey.
 
-Code in Comms, from Special and Normal of your colorscheme:
+Code in Chat, from Special and Normal of your colorscheme:
 SherpaCode, SherpaCodeBlock.
 
 Not defined by default, used when you define them:
@@ -355,7 +376,7 @@ From the version with <leader>a mappings and edit mode:
 
     <leader>as      <leader>ss
     <leader>aa      <leader>sa
-    <leader>aq      <leader>sc
+    <leader>aq      write in the Message box, or `:Sherpa chat` for lines
     <leader>ax      <leader>sq
     <leader>ae      not needed, edit the change where it is
     <leader>ad      `:Sherpa discard`, or say so in the chat
@@ -368,5 +389,13 @@ From the version with <leader>a mappings and edit mode:
 - `mappings = { prefix = "<leader>a" }` keeps the old prefix.
 - No model is passed to the CLI any more unless you choose one.
 - `:Sherpa ask` is `:Sherpa chat`. `:Sherpa edit` only goes to the change.
+
+From the version with <leader>sc:
+
+- <leader>sc is not mapped any more. The Message box is always open: go to its
+  window and press |i|. For a selection use `:Sherpa chat`, see |sherpa-chat|.
+- <Esc> no longer closes the box, and after sending you stay in it.
+- <leader>ss in an open session no longer moves the focus.
+- The Comms panel is called Chat. All commands have kept their names.
 
  vim:tw=78:ts=8:ft=help:norl:
