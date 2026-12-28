@@ -1,7 +1,7 @@
 -- Minimal test runner: nvim --headless -u NONE -i NONE -c "luafile tests/run.lua" -c cquit
 -- Not with -l: Neovim 0.10 draws no screen then, and some tests read it.
 -- In the environment, FILTER=text runs only the tests with that text in their name, and
--- SPEC=sidebar only tests/sidebar_spec.lua.
+-- SPEC=sidebar only tests/sidebar_spec.lua. SHARD=2/3 runs the second of every three tests.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
 vim.cmd("runtime plugin/sherpa.lua")
@@ -11,6 +11,8 @@ vim.o.lines = 50
 package.path = root .. "/tests/?.lua;" .. package.path
 
 local filter = vim.env.FILTER ~= "" and vim.env.FILTER or nil
+local shard, shards = (vim.env.SHARD or ""):match("^(%d+)/(%d+)$")
+local seen = 0
 local passed, failed = 0, {}
 local notes = {}
 local stock_notify = vim.notify
@@ -22,6 +24,10 @@ _G.T = { root = root, notes = notes, stock_notify = stock_notify }
 
 function T.test(name, fn)
   if filter and not name:find(filter, 1, true) then
+    return
+  end
+  seen = seen + 1
+  if shard and seen % tonumber(shards) ~= tonumber(shard) % tonumber(shards) then
     return
   end
   for i = #notes, 1, -1 do

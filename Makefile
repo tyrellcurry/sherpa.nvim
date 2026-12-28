@@ -3,7 +3,7 @@ ISOLATE = env -u NVIM XDG_CONFIG_HOME=$(TMP)/config XDG_DATA_HOME=$(TMP)/data XD
 TMP := $(shell mktemp -d)
 NVIM ?= nvim
 
-export FILTER SPEC
+export FILTER SPEC SHARD
 
 .PHONY: test test-vanilla smoke-claude smoke-codex
 
