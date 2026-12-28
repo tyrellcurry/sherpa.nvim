@@ -1,6 +1,5 @@
 local H = require("helpers")
 local sherpa = require("sherpa")
-local diff = require("sherpa.diff")
 local panel = require("sherpa.panel")
 local merge = require("sherpa.merge")
 local api = vim.api
@@ -50,11 +49,11 @@ T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", 
   vim.g.mapleader = " "
   vim.cmd.edit("calc.lua")
   local win = api.nvim_get_current_win()
-  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } }, { mappings = { prefix = "<leader>a" } })
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } }, { mappings = { prefix = "<leader>s" } })
   s:accept()
   H.idle()
   for _, how in ipairs({ "<Esc>", "<CR>", "jjkk<CR>", "jj<Esc>" }) do
-    keys(" ax")
+    keys(" sq")
     T.ok(in_float(), "dialog opened")
     T.eq({
       "Sessions are not saved. Exiting loses the plan progress, the conversation, and any work that is not accepted yet.",
@@ -75,7 +74,7 @@ T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", 
     T.eq(win, api.nvim_get_current_win(), how .. " closes the dialog")
     T.eq("change_review", s.state, how .. " changes nothing")
     T.ok(s.proposal, how)
-    T.ok(#api.nvim_buf_get_extmarks(s.proposal.bufnr, diff.ns, 0, -1, {}) > 0)
+    T.ok(H.marks(s.proposal.bufnr) > 0)
     T.eq("  return a + b", H.read(dir .. "/calc.lua")[4])
   end
 end)
@@ -99,7 +98,7 @@ T.test("exit: the dialog only moves between the three choices", function()
   H.fixture()
   vim.g.mapleader = " "
   vim.cmd.edit("calc.lua")
-  local s = H.to_change({ plan = { H.plan }, step = { H.fix } }, { mappings = { prefix = "<leader>a" } })
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix } }, { mappings = { prefix = "<leader>s" } })
   sherpa.exit()
   local win = api.nvim_get_current_win()
   T.eq("Cancel", selected())
@@ -126,7 +125,7 @@ T.test("exit: the dialog only moves between the three choices", function()
       T.eq("n", api.nvim_get_mode().mode, key)
     end
   end
-  for _, key in ipairs({ "<Left>", "<Right>", "<Home>", "<End>", "<PageDown>", "<C-d>", "<C-f>", "<C-v>", "<Space>", "<Tab>", "<BS>", " aa" }) do
+  for _, key in ipairs({ "<Left>", "<Right>", "<Home>", "<End>", "<PageDown>", "<C-d>", "<C-f>", "<C-v>", "<Space>", "<Tab>", "<BS>", " sa" }) do
     keys(key)
     T.eq("Save & Exit", selected(), key)
   end
@@ -152,8 +151,10 @@ T.test("dialogs: padded on both sides of the border, at every size, and gone as 
   local opens = {
     [question:sub(1, 5)] = sherpa.decide,
     Sessi = sherpa.exit,
-    [""] = function()
-      sherpa.ask(nil, false)
+    ["Disca"] = function()
+      s.confirm = "change"
+      sherpa.discard()
+      s.confirm = nil
     end,
   }
   for start, open in pairs(opens) do
@@ -177,7 +178,7 @@ T.test("dialogs: padded on both sides of the border, at every size, and gone as 
           T.eq(frame.width - x, api.nvim_strwidth(r), what .. ": a straight border: " .. r)
         end
         T.eq(frame.height - 2 * y, #d.rows, what)
-        if size[2] >= 40 and start ~= "" then
+        if size[2] >= 40 then
           T.eq(api.nvim_win_text_height(d.win, {}).all, text.height, what .. ": all of the text is in view")
         end
         T.eq("NONE", vim.wo[d.win].showbreak)
@@ -195,50 +196,6 @@ T.test("dialogs: padded on both sides of the border, at every size, and gone as 
   end
   vim.o.showbreak = ""
   T.eq("decision", s.state)
-end)
-
-T.test("dialogs: the first prompt has the name in the middle of the room above its border", function()
-  H.fixture()
-  H.script({ plan = { H.plan } })
-  local name = "Sherpa ⛰︎ AI pairing for Neovim"
-  -- The room outside the border, which is the same above and below it.
-  for _, size in ipairs({ { 160, 50, 3 }, { 60, 17, 3 }, { 60, 16, 1 }, { 60, 13, 1 }, { 60, 12, 0 } }) do
-    vim.o.columns, vim.o.lines = size[1], size[2]
-    sherpa.start()
-    local d = H.dialog()
-    local room = size[3]
-    local rows = api.nvim_buf_get_lines(api.nvim_win_get_buf(d.frame), 0, -1, false)
-    local top, bottom
-    for i, row in ipairs(rows) do
-      top = top or row:find("╭", 1, true) and i
-      bottom = row:find("╰", 1, true) and i or bottom
-    end
-    local frame = api.nvim_win_get_config(d.frame)
-    T.eq({ room, room }, { top - 1, frame.height - bottom }, "the same above and below at " .. size[2] .. " lines")
-    T.eq({ "Agent: what do you want to build or change?", room > 0 and name or nil }, { d.title, d.heading })
-    T.ok(frame.height <= size[2] - 1, "it fits the screen")
-    local inner = room > 0 and 1 or 0
-    T.eq(top + inner, api.nvim_win_get_config(d.win).row - frame.row, "the text is in the border")
-    if room > 0 then
-      local at = (room + 1) / 2
-      for i = 1, top - 1 do
-        T.eq(i == at and name or "", vim.trim(rows[i]), "in the middle")
-      end
-      T.eq(rows[at]:find("Sherpa", 1, true) - 1, api.nvim_strwidth(rows[top]:match("^(.-)Agent")), "in line with the title")
-    end
-    vim.cmd.stopinsert()
-    api.nvim_win_close(d.win, true)
-  end
-  vim.o.columns, vim.o.lines = 28, 50
-  sherpa.start()
-  T.ok(H.dialog().heading:find("^Sherpa ⛰︎ .*…$"), "it is cut on a narrow screen")
-  vim.cmd.stopinsert()
-  vim.cmd("close")
-  vim.o.columns, vim.o.lines = 160, 50
-  sherpa.start("fix calc")
-  H.idle()
-  sherpa.ask(nil, false)
-  T.eq(nil, H.dialog().heading, "only the first one")
 end)
 
 T.test("dialogs: the title and the keys have the background of the dialog in every theme", function()
@@ -311,7 +268,7 @@ T.test("exit: Exit stops a running agent, drops the proposal and keeps accepted 
   T.eq(nil, s.busy)
   vim.wait(250)
   T.eq(nil, s.proposal, "late agent output is ignored")
-  T.eq(0, #api.nvim_buf_get_extmarks(buf, diff.ns, 0, -1, {}))
+  T.eq(0, H.marks(buf))
   T.eq("  return a + b", H.read(dir .. "/calc.lua")[4], "the accepted change stays")
   T.eq(3, #calls)
   sherpa.start("again")
@@ -466,22 +423,28 @@ T.test("nuke: refuses to delete a created file the user added to, or a file that
   T.ok(s:exit("keep"), "exiting and keeping the changes is still possible")
 end)
 
-T.test("nuke: leaves edit mode cleanly, and a refusal keeps the hand edits", function()
+T.test("nuke: takes an edited change out first, and a refusal does not lose it", function()
   local dir = H.fixture()
   vim.cmd.edit("calc.lua")
   local buf = api.nvim_get_current_buf()
   local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } })
   s:accept()
   H.idle()
-  T.ok(s:edit())
-  api.nvim_buf_set_lines(buf, 2, 3, false, { "-- Adds." })
-  -- A conflicting edit elsewhere in the same file, made in edit mode, is part of the
-  -- proposal and not of the file, so the rollback is clean.
+  H.edit(s, 3, 3, { "-- Adds." })
+  local mine = api.nvim_buf_get_lines(buf, 0, -1, false)
+  -- The line that the session changed is another one on disk now.
+  local disk = H.read(dir .. "/calc.lua")
+  disk[4] = "  return a * b"
+  vim.fn.writefile(disk, dir .. "/calc.lua")
+  T.eq(false, s:exit("nuke"))
+  T.eq({ mine, "place" }, { s.proposal.new_lines, H.next(s) }, "it is kept, but does not fit in the file now")
+  T.eq({ disk, disk }, { H.read(dir .. "/calc.lua"), api.nvim_buf_get_lines(buf, 0, -1, false) })
+  disk[4] = "  return a + b"
+  vim.fn.writefile(disk, dir .. "/calc.lua")
   T.ok(s:exit("nuke"))
-  T.eq(nil, s.editing)
-  T.eq(ORIGINAL, api.nvim_buf_get_lines(buf, 0, -1, false))
   T.eq(ORIGINAL, H.read(dir .. "/calc.lua"))
-  T.eq(false, vim.bo[buf].modified)
+  vim.cmd("silent! checktime")
+  T.eq({ ORIGINAL, false }, { api.nvim_buf_get_lines(buf, 0, -1, false), vim.bo[buf].modified })
 end)
 
 -- The UI goes with the session --------------------------------------------------
@@ -536,14 +499,14 @@ T.test("exit ui: every way out closes the sidebar from every pane, idle or busy"
         if pane ~= "code" then
           api.nvim_set_current_win(pane == "log" and panel.log_win or panel.plan_win)
         end
-        local cursor = api.nvim_win_get_cursor(win)
+        local text = vim.fn.getbufline(api.nvim_win_get_buf(win), api.nvim_win_get_cursor(win)[1])
         leave()
         T.wait(function()
           return s.state == "stopped"
         end, msg)
         no_ui(msg)
         T.eq(win, api.nvim_get_current_win(), msg .. ": back in the window the user came from")
-        T.eq(cursor, api.nvim_win_get_cursor(win), msg)
+        T.eq(text, { api.nvim_get_current_line() }, msg .. ": on the same text")
         T.eq("n", api.nvim_get_mode().mode, msg)
         T.eq(2, #api.nvim_tabpage_list_wins(0), msg .. ": the user's windows are left alone")
 
@@ -573,18 +536,17 @@ T.test("exit ui: during planning, a question, a review and a revision", function
   local turns = {
     plan = function() end,
     ask = function(s)
-      s:ask("why?")
+      s:send("why?")
     end,
     revise = function(s)
       s:revise("shorter")
     end,
     review = function(s)
-      s:edit()
-      api.nvim_buf_set_lines(s.proposal.bufnr, 3, 4, false, { "  return b + a" })
-      s:edit()
+      H.edit(s, 4, 4, { "  return b + a" })
+      s:accept()
     end,
-    edit = function(s) -- the agent is idle, but the buffer holds the proposal
-      s:edit()
+    edit = function(s) -- the agent is idle, but the buffer holds the edits
+      H.edit(s, 4, 4, { "  return b + a" })
     end,
   }
   for kind, turn in pairs(turns) do
@@ -612,7 +574,7 @@ T.test("exit ui: during planning, a question, a review and a revision", function
   end
 end)
 
-T.test("exit ui: copies in splits and tabs, and an open prompt, go too", function()
+T.test("exit ui: copies in splits and tabs, and an open message box, go too", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   local win = api.nvim_get_current_win()
@@ -621,7 +583,7 @@ T.test("exit ui: copies in splits and tabs, and an open prompt, go too", functio
   vim.cmd("split")
   vim.cmd("tab split")
   api.nvim_set_current_win(win)
-  sherpa.ask()
+  sherpa.chat()
   T.ok(in_float())
   T.ok(#H.sherpa_wins() >= 5)
   s:exit("keep")
@@ -657,18 +619,20 @@ T.test("exit ui: a prompt of the ended session cannot touch the next one", funct
   H.fixture()
   vim.cmd.edit("calc.lua")
   local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
-  sherpa.ask()
-  keys("iwhy?<CR>") -- the question is submitted from a scheduled callback
+  sherpa.decide()
+  s.pending_decision, s.state = { question = "?", options = { { label = "A" }, { label = "B" } } }, "decision"
+  sherpa.decide()
+  keys("2") -- the answer comes from a scheduled callback
   s:exit("keep")
   vim.wait(20)
-  no_ui("late question")
+  no_ui("late answer")
   T.eq(nil, s.busy)
   s:accept()
   T.eq(nil, s.busy, "no turn starts after the end")
   no_ui("late accept")
 
   vim.cmd("Sherpa")
-  T.ok(in_float(), "a bare :Sherpa asks for the next goal instead of the old sidebar")
+  T.ok(in_float() and vim.b.sherpa_chat, "a bare :Sherpa starts the next session instead of the old sidebar")
   keys("inext goal<CR>")
   T.wait(function()
     return H.session() ~= s
@@ -685,7 +649,8 @@ T.test("exit ui: Cancel and a refused Nuke leave everything where it is", functi
   H.fixture()
   vim.cmd.edit("calc.lua")
   local buf = api.nvim_get_current_buf()
-  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } })
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, CREATE } }, { follow = false })
+  s:accept()
   s:accept()
   H.idle()
   local wins = api.nvim_list_wins()
@@ -723,14 +688,13 @@ T.test("exit ui: what the user has to know is notified, since the log is gone", 
   local said = table.concat(vim.tbl_map(function(n)
     return n.msg
   end, T.notes), "\n")
-  T.ok(said:find("Not written, because these buffers also hold unsaved edits of yours: calc.lua", 1, true), said)
-  T.ok(said:find("Session ended. 1 accepted change(s) were kept.", 1, true), said)
+  T.ok(said:find("Agent: not written: calc.lua (has unsaved edits of yours). Session ended. 1 accepted change(s) were kept.", 1, true), said)
 end)
 
 T.test("exit: command forms and guards", function()
   H.fixture()
   vim.cmd("Sherpa exit")
-  T.ok(T.notes[#T.notes].msg:find("no active session", 1, true))
+  T.ok(T.notes[#T.notes].msg:find("no session", 1, true))
   local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
   vim.cmd("Sherpa exit sideways")
   T.eq("change_review", s.state)

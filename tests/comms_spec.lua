@@ -300,7 +300,7 @@ T.test("loading: gone however the turn ends", function()
   for _, mode in ipairs({ "keep", "nuke" }) do
     local s = start({ delay = 20, response = H.plan })
     H.idle()
-    s:ask("why?")
+    s:send("why?")
     T.eq(1, #bars(), mode)
     s:exit(mode)
     gone(mode)
@@ -334,7 +334,7 @@ T.test("loading: stays in view at the end, and only the answer moves a reader wh
   for i = 1, 30 do
     s:log("agent", "message " .. i .. " that is long enough to wrap in a narrow sidebar")
   end
-  s:ask("why?")
+  s:send("why?")
   local function last_row()
     local rows = vim.tbl_filter(function(r)
       return r ~= ""
@@ -351,7 +351,7 @@ T.test("loading: stays in view at the end, and only the answer moves a reader wh
   vim.cmd("normal! gg10jzt")
   vim.cmd("doautocmd CursorMoved")
   local view, before = vim.fn.winsaveview(), drawn()
-  s:ask("sure?")
+  s:send("sure?")
   local function same(when)
     local now = vim.fn.winsaveview()
     T.eq({ view.lnum, view.topline }, { now.lnum, now.topline }, when)
@@ -384,7 +384,7 @@ T.test("loading: says what goes on now, on one row at every width", function()
   local s = H.idle()
   T.eq(nil, H.log():find("Reading", 1, true), "it leaves nothing behind")
   local before = #panel.log_lines()
-  s:ask("why?")
+  s:send("why?")
   local function row()
     return vim.tbl_filter(is_bar, drawn())
   end
@@ -460,13 +460,10 @@ T.test("outcomes: one short message per action, proposed and applied told apart"
   })
   s:revise("again")
   H.idle()
-  s:edit()
-  s:edit()
-  s:edit()
-  api.nvim_buf_set_lines(0, 3, 4, false, { "  return b + a" })
-  s:edit()
+  H.edit(s, 4, 4, { "  return b + a" })
+  s:accept()
   H.idle()
-  s:ask("why?")
+  s:send("why?")
   s:cancel()
   s:accept()
   H.idle()
@@ -481,7 +478,6 @@ T.test("outcomes: one short message per action, proposed and applied told apart"
     "Starting step 1 of 3: Fix add.",
     "Proposed, not applied yet: Fix add (calc.lua:4)",
     "Revised proposal, not applied yet: Fix add (calc.lua:4)",
-    "No changes to the proposal. It is not applied yet.",
     "Review of your edit (approve), not applied yet: Fine.",
     "Cancelled while replying to you. Nothing new was applied.",
     "Applied and saved: Fix add (calc.lua)",
@@ -510,10 +506,10 @@ T.test("outcomes: what the agent said along the way is not said twice", function
   local s = H.to_change({ plan = { plan }, step = { { messages = { "add subtracted" }, response = H.fix } }, ask = { answer, answer } })
   T.eq({ 1, 1 }, { count(H.plan.summary), count("Plan proposed.") })
   T.eq(1, count("add subtracted"))
-  s:ask("why?")
+  s:send("why?")
   H.idle()
   T.eq(1, count("It subtracts."))
-  s:ask("really?")
+  s:send("really?")
   H.idle()
   T.eq(2, count("It subtracts."), "but every question gets its answer")
 end)
@@ -522,19 +518,18 @@ T.test("outcomes: a decision is one message with its options, and guidance is in
   H.fixture()
   vim.g.mapleader = " "
   local decision = { type = "decision", question = "Style?", options = { { label = "A", detail = "plain" }, { label = "B" } } }
-  local s = H.to_change({ plan = { H.plan }, step = { decision, { error = "boom" }, H.fix } }, { mappings = { prefix = "<leader>a" } })
+  local s = H.to_change({ plan = { H.plan }, step = { decision, { error = "boom" }, H.fix } }, { mappings = { prefix = "<leader>s" } })
   T.ok(H.log():find("  I need a decision before going on: Style?\n  1. A: plain\n  2. B", 1, true))
   s:decide(1)
   H.idle()
   local function status()
     return table.concat(panel.plan_lines(), "\n") .. "\n" .. table.concat(panel.foot_lines(), "\n")
   end
-  T.ok(status():find("paused: continue or replan", 1, true) and status():find("<leader>aa continue", 1, true))
+  T.ok(status():find("paused: continue or replan", 1, true) and status():find("<leader>sa continue", 1, true))
   s:next()
   H.idle()
-  s:edit()
-  T.ok(status():find("Nothing is saved or applied yet", 1, true) and status():find("finish and review", 1, true))
-  s:edit()
+  H.edit(s, 4, 4, { "  return b + a" })
+  T.ok(status():find("your edits need a review", 1, true) and status():find("<leader>sa send your edits for review", 1, true))
 end)
 
 -- What the user did ------------------------------------------------------------------------
@@ -581,7 +576,7 @@ T.test("you: every decision and workflow command is one entry, typed text is kep
   end)
   local s = H.session()
   check({ "why?" }, function()
-    sherpa.ask("why?", false)
+    sherpa.chat("why?", false)
   end)
   check({ "Revise the plan: shorter" }, function()
     sherpa.revise("shorter")
@@ -597,14 +592,13 @@ T.test("you: every decision and workflow command is one entry, typed text is kep
   end)
   check({ "Discarded the change." }, sherpa.discard)
   check({ "Continued." }, sherpa.next)
-  check({ "Started editing the change." }, sherpa.edit)
-  check({ "Finished editing." }, sherpa.edit)
-  check({ "Started editing the change." }, sherpa.edit)
-  api.nvim_buf_set_lines(s.proposal.bufnr, 3, 4, false, { "  return b + a" })
-  check({ "Edited the change by hand." }, sherpa.edit)
+  check({}, function()
+    H.edit(s, 4, 4, { "  return b + a" })
+  end)
+  check({ "Sent my edits for review." }, sherpa.accept)
   s.hangs = true
   check({ "sure?" }, function()
-    sherpa.ask("sure?", false)
+    sherpa.chat("sure?", false)
   end)
   check({ "Cancelled the agent." }, sherpa.cancel)
   s.hangs = nil
@@ -615,10 +609,6 @@ T.test("you: every decision and workflow command is one entry, typed text is kep
     sherpa.replan("other order")
   end)
   check({ "Accepted the plan." }, sherpa.accept)
-  -- The file changes under the proposal, so another one is asked for.
-  api.nvim_buf_set_lines(s.proposal.bufnr, 0, 1, false, { "local M = {} --" })
-  s:check_stale()
-  check({ "Asked for a fresh change." }, sherpa.next)
   check({ "Accepted the change." }, sherpa.accept)
 
   -- Looking around is not an entry, and neither is what was refused.
@@ -647,7 +637,9 @@ T.test("you: the agent does not repeat it, and a fix and an exit say what was ch
   H.idle()
   T.eq({ "Accepted the change.", "Asked for a fix." }, vim.list_slice(mine(), 3))
   -- A refused Nuke stays in the log of the session that goes on.
-  api.nvim_buf_set_lines(0, 3, 4, false, { "  return a * b" })
+  local disk = H.read("calc.lua")
+  disk[4] = "  return a * b"
+  vim.fn.writefile(disk, "calc.lua")
   s:exit("nuke")
   T.ok(H.log():find("You\n  Chose Nuke.\n\nx Nuke refused.", 1, true), H.log())
   s:exit("keep")

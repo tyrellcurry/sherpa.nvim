@@ -100,6 +100,36 @@ function H.to_change(responses, opts)
   return s, calls
 end
 
+--- How many things are drawn in a buffer for the change under review.
+function H.marks(buf)
+  return #vim.api.nvim_buf_get_extmarks(buf, require("sherpa.live").ns, 0, -1, {})
+end
+
+--- Change the proposal like the user does, and wait until that was noticed. Lines count from 1.
+function H.edit(s, first, last, lines)
+  vim.api.nvim_buf_set_lines(s.live.buf, first - 1, last, false, lines)
+  vim.wait(20, function()
+    return false
+  end, 5)
+end
+
+--- What :checkhealth says about Sherpa. Newer versions of Neovim fill it in later.
+function H.health()
+  vim.cmd("silent checkhealth sherpa")
+  local text
+  T.wait(function()
+    text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+    return text:find("mappings", 1, true)
+  end, "checkhealth")
+  return text
+end
+
+--- The id of what the accept key does now.
+function H.next(s)
+  local act = s:action()
+  return act and act.id
+end
+
 --- Wait for the nth agent call to have started and finished.
 function H.call(calls, n)
   T.wait(function()
@@ -158,7 +188,6 @@ function H.dialog()
       end
       return {
         win = win,
-        heading = top > 1 and vim.trim(rows[1]) or nil,
         frame = w,
         rows = rows,
         lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),

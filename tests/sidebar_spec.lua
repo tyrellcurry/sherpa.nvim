@@ -94,7 +94,7 @@ T.test("sidebar: full height split on the right, Comms on top and the Overview b
 
   -- Top down: the planned tasks, the commands, and Status at the very bottom.
   local lines = panel.plan_lines()
-  T.eq("─ Overview", H.title(panel.plan_win))
+  T.eq("─ Overview ─ Demo", H.title(panel.plan_win), "with the agent that is used")
   T.eq("─ Comms", H.title(panel.log_win), "both titles look the same")
   T.eq(
     { " Planned Tasks  step 1 of 3", " ▶ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "" },
@@ -113,7 +113,9 @@ T.test("sidebar: full height split on the right, Comms on top and the Overview b
   T.eq(win, api.nvim_get_current_win())
   sherpa.panel()
   T.eq(false, panel.is_open())
-  T.eq(1, #api.nvim_tabpage_list_wins(0))
+  T.eq({}, vim.tbl_filter(function(w)
+    return api.nvim_win_get_config(w).relative == "" and w ~= win
+  end, api.nvim_tabpage_list_wins(0)))
   sherpa.panel()
   T.ok(panel.is_open())
   T.eq(win, api.nvim_get_current_win(), "toggling keeps focus")
@@ -175,7 +177,7 @@ T.test("tasks: the proposed plan is task 0 only while it waits for acceptance", 
   local want = { " Planned Tasks", zero, " ○ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "", " Commands" }
   T.eq(want, vim.list_slice(panel.plan_lines(), 1, 7))
   T.eq(nil, plan_text():find("step ", 1, true), "no current step yet")
-  s:ask("why?")
+  s:send("why?")
   T.ok(s.busy and plan_text():find(zero, 1, true), "a question leaves the plan up for acceptance")
   H.idle()
   s:revise("shorter")
@@ -254,7 +256,7 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
     T.eq(top - i, vim.fn.line("w0"), "scrolling is not undone")
   end
   -- The clock and the state do not move a list that is being read.
-  s:ask("why?")
+  s:send("why?")
   s:refresh()
   T.eq(top - 3, vim.fn.line("w0"), "an update keeps the place")
   api.nvim_set_current_win(win)
@@ -379,10 +381,11 @@ T.test("sidebar: the Overview has 40 percent of the height in every state, with 
   check("working")
   H.idle()
   api.nvim_set_current_win(panel.plan_win)
-  s:edit()
-  check("edit mode")
-  T.eq({ " Nothing is saved or applied yet", "", " Status  ✎ EDIT MODE: editing the proposal in place", "" }, panel.foot_lines(), "what else matters is right above it")
-  s:edit()
+  s.follow = false
+  H.edit(s, 4, 4, { "  return b + a" })
+  s:refresh()
+  check("edited")
+  T.eq({ " Follow: off (explore)", "", " Status  ■ waiting for you: your edits need a review", "" }, panel.foot_lines(), "what else matters is right above it")
   s:accept()
   H.idle()
   check("paused")
@@ -425,14 +428,16 @@ T.test("sidebar: the pinned rows go where the Overview goes", function()
   sherpa.panel()
   pinned("opened again")
   sherpa.panel()
-  T.eq({ win }, api.nvim_tabpage_list_wins(0), "hidden with the sidebar")
+  T.eq({ win }, vim.tbl_filter(function(w)
+    return api.nvim_win_get_config(w).relative ~= "win" or api.nvim_win_get_config(w).win ~= win
+  end, api.nvim_tabpage_list_wins(0)), "hidden with the sidebar, except for the badge on the change")
 end)
 
 T.test("sidebar: a terminal that is too short keeps the commands before the headings", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   vim.g.mapleader = " "
-  H.script({ plan = { H.plan }, step = { H.fix } }, { mappings = { prefix = "<leader>a" } })
+  H.script({ plan = { H.plan }, step = { H.fix } }, { mappings = { prefix = "<leader>s" } })
   local function short(lines)
     vim.o.columns, vim.o.lines = 80, lines
     vim.cmd("silent tabnew | silent tabonly")
@@ -443,11 +448,11 @@ T.test("sidebar: a terminal that is too short keeps the commands before the head
   local s = H.idle()
   short(12)
   pinned("plan review")
-  T.ok(plan_text():find("^ <leader>aa accept plan"), "the commands come first when there is no room for a list")
+  T.ok(plan_text():find("^ <leader>sa accept the plan"), "the commands come first when there is no room for a list")
   short(14)
   pinned("plan review")
   local foot = table.concat(panel.foot_lines(), "\n")
-  T.ok(foot:find("accept plan", 1, true) and foot:find("exit", 1, true), "the commands are pinned: " .. foot)
+  T.ok(foot:find("accept the plan", 1, true) and foot:find("exit", 1, true), "the commands are pinned: " .. foot)
   T.eq(" ○ 0. Plan, waiting for your approval", panel.plan_lines()[1])
   s:accept()
   H.idle()
@@ -587,8 +592,7 @@ T.test("activity: a plan is an ordinary message, without a header or a divider",
   vim.list_extend(want, plan)
   vim.list_extend(want, { "", "You", "  Revise the plan: shorter" })
   vim.list_extend(want, plan)
-  vim.list_extend(want, { "", "You", "  Replan: other order" })
-  vim.list_extend(want, plan)
+  vim.list_extend(want, { "", "You", "  Replan: other order", "", "Agent", "  New plan proposed: Fix add and document it." })
   T.eq(want, panel.log_lines())
   for _, m in ipairs(api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
     T.ok(not (m[4].virt_text and m[4].virt_text[1][2]), "no divider")
@@ -615,7 +619,7 @@ T.test("prompts: completion and ghost text are off in every Sherpa prompt, and o
     keys("<Esc>")
     vim.wait(10)
   end
-  check(sherpa.ask, "ask")
+  check(sherpa.chat, "chat")
   check(function()
     sherpa.decide()
     keys("c")
@@ -636,27 +640,27 @@ T.test("bindings: one key moves forward, and no hints for removed keys", functio
   local decision = { type = "decision", question = "Style?", options = { { label = "A" }, { label = "B" } } }
   local calls = H.script(
     { plan = { H.plan }, step = { decision, { error = "boom" }, H.fix } },
-    { mappings = { prefix = "<leader>a" } }
+    { mappings = { prefix = "<leader>s" } }
   )
   sherpa.start("fix calc")
   local s = H.idle()
-  T.ok(plan_text():find("<leader>aa accept plan", 1, true))
-  T.ok(plan_text():find("<leader>ax exit", 1, true))
-  keys(" aa")
+  T.ok(plan_text():find("<leader>sa accept the plan", 1, true))
+  T.ok(plan_text():find("<leader>sq exit", 1, true))
+  keys(" sa")
   H.idle()
   T.eq("decision", s.state)
-  T.ok(plan_text():find("<leader>aa choose an option", 1, true))
-  keys(" aa")
+  T.ok(plan_text():find("<leader>sa answer the decision", 1, true))
+  keys(" sa")
   T.ok(api.nvim_win_get_config(0).relative ~= "", "the same key opens the decision")
   keys("2")
   H.call(calls, 3)
   T.eq("held", s.state)
-  T.ok(plan_text():find("<leader>aa continue", 1, true))
-  keys(" aa")
+  T.ok(plan_text():find("<leader>sa continue", 1, true))
+  keys(" sa")
   H.call(calls, 4)
   T.eq("change_review", s.state)
   local text = plan_text()
-  for _, gone in ipairs({ "show", "back", "replan", "<leader>af", "<leader>ab", "<leader>ap" }) do
+  for _, gone in ipairs({ "show", "back", "replan", "<leader>sf", "<leader>sb", "<leader>sp" }) do
     T.eq(nil, text:find(gone, 1, true), "no hint for " .. gone)
   end
   T.ok(vim.tbl_contains(vim.fn.getcompletion("Sherpa ", "cmdline"), "replan"), "the commands are still there")
@@ -669,7 +673,7 @@ T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in c
   local decision = { type = "decision", question = "Style?", options = { { label = "A" }, { label = "B" } } }
   H.script(
     { plan = { H.plan }, step = { decision, H.fix }, ask = { { type = "answer", text = "sure" } }, revise = { { error = "boom" } } },
-    { mappings = { prefix = "<leader>a" } }
+    { mappings = { prefix = "<leader>s" } }
   )
   local seen = {}
   local function float(open, want)
@@ -680,29 +684,26 @@ T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in c
     keys("<Esc>")
     vim.wait(10)
   end
-  float(sherpa.start, "Agent: what do you want to build or change?")
+  sherpa.start()
+  vim.list_extend(seen, panel.log_lines())
+  vim.list_extend(seen, panel.plan_lines())
+  keys("<Esc>")
   sherpa.start("teach Sherpa to add")
   local s = H.idle()
   T.eq("─ Comms", H.title(panel.log_win))
   float(sherpa.revise, "Agent: what should change?")
   float(sherpa.replan, "Agent: why replan? (may be empty)")
-  float(sherpa.ask, "Ask Agent or revise the plan (calc.lua:1)")
-  float(function()
-    sherpa.ask(nil, false)
-  end, "Ask Agent or revise the plan")
   float(sherpa.exit, "Exit this Agent session?")
   s:accept()
   H.idle()
   float(sherpa.decide, "Agent needs a decision")
   s:decide(1)
   H.idle()
-  s:ask("why?")
+  s:send("why?")
   H.idle()
   s:revise("smaller")
   H.idle()
-  s:edit()
   vim.cmd("write")
-  s:edit()
   T.ok(H.log():find("Goal: teach Sherpa to add", 1, true), "user text is never rewritten")
   vim.list_extend(seen, panel.log_lines())
   vim.list_extend(seen, panel.plan_lines())
@@ -713,7 +714,7 @@ T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in c
     seen[#seen + 1] = n.msg
   end
   for _, m in ipairs(api.nvim_get_keymap("n")) do
-    seen[#seen + 1] = (m.lhs or ""):find("^ a") and m.desc or nil
+    seen[#seen + 1] = (m.lhs or ""):find("^ s") and m.desc or nil
   end
   for _, text in ipairs(seen) do
     local rest = text:gsub(":Sherpa", ""):gsub("teach Sherpa to add", "")

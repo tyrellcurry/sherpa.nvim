@@ -1,0 +1,246 @@
+local H = require("helpers")
+local sherpa = require("sherpa")
+local settings = require("sherpa.settings")
+local config = require("sherpa.config")
+local chat = require("sherpa.chat")
+local panel = require("sherpa.panel")
+local api = vim.api
+
+local function keys(k)
+  api.nvim_feedkeys(api.nvim_replace_termcodes(k, true, false, true), "x", false)
+  vim.wait(20)
+end
+
+--- Run `fn` without a saved default, and leave none behind.
+local function clean(fn)
+  settings.save(nil)
+  local before = vim.env.CODEX_HOME
+  local ok, err = xpcall(fn, debug.traceback)
+  vim.env.CODEX_HOME = before
+  settings.save(nil)
+  T.ok(ok, err)
+end
+
+--- A CODEX_HOME with the list of models that the CLI keeps there.
+local function codex_home(text)
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  if text then
+    vim.fn.writefile({ text }, dir .. "/models_cache.json")
+  end
+  vim.env.CODEX_HOME = dir
+end
+
+local MODELS = vim.json.encode({ models = {
+  { slug = "big", visibility = "list", supported_reasoning_levels = { { effort = "low" }, { effort = "high" }, { effort = "xhigh" } } },
+  { slug = "small", visibility = "list", supported_reasoning_levels = { { effort = "low" }, { effort = "medium" } } },
+  { slug = "secret", visibility = "hide", supported_reasoning_levels = {} },
+  { slug = "--dangerous", visibility = "list" },
+} })
+
+local function command(sel, opts)
+  config.setup(opts)
+  return table.concat(settings.command(sel, {}), " ")
+end
+
+T.test("settings: by default no model and no effort is passed, so the CLI decides", function()
+  clean(function()
+    config.setup({})
+    T.eq({ provider = "claude" }, settings.resolve())
+    for _, name in ipairs({ "claude", "codex" }) do
+      T.eq(table.concat(config.defaults.providers[name].cmd, " "), command({ provider = name }), name)
+      T.eq(nil, command({ provider = name }):find("model", 1, true), name)
+    end
+    T.eq("Claude Code · CLI defaults", settings.describe({ provider = "claude" }))
+    T.eq("Codex · big · high effort", settings.describe({ provider = "codex", model = "big", effort = "high" }))
+    T.eq("Claude Code · opus · default effort", settings.describe({ provider = "claude", model = "opus" }))
+  end)
+end)
+
+T.test("settings: flags for each CLI, on top of the read-only ones and of the user's own command", function()
+  local claude = command({ provider = "claude", model = "opus", effort = "max" })
+  T.eq(table.concat(config.defaults.providers.claude.cmd, " ") .. " --model opus --effort max", claude)
+  local codex = command({ provider = "codex", model = "big", effort = "xhigh" })
+  T.eq("codex exec --sandbox read-only --json --skip-git-repo-check --ephemeral --model big --effort xhigh -", codex, "the prompt stays on stdin")
+  -- An override of the user keeps its order, and only what is selected is replaced.
+  local own = { providers = {
+    claude = { cmd = { "my-claude", "--model", "sonnet", "-p", "--effort=low" } },
+    codex = { cmd = { "codex", "-m", "old", "exec", "-" } },
+  } }
+  T.eq("my-claude --model sonnet -p --effort=low", command({ provider = "claude" }, own))
+  T.eq("my-claude -p --effort=low --model opus", command({ provider = "claude", model = "opus" }, own))
+  T.eq("my-claude --model sonnet -p --effort high", command({ provider = "claude", effort = "high" }, own))
+  T.eq("codex exec --model big -", command({ provider = "codex", model = "big" }, own))
+  T.eq("sonnet (from your config)", settings.default("claude", "model"))
+  T.eq("Claude Code · sonnet · low effort", settings.describe({ provider = "claude" }))
+  -- A command from a function, and a format without such flags.
+  own = { providers = { claude = { cmd = function() return { "fn" } end }, mine = { format = "text", cmd = { "mine" } } } }
+  T.eq("fn --model opus", command({ provider = "claude", model = "opus" }, own))
+  T.eq("mine", command({ provider = "mine", model = "opus" }, own))
+  T.eq({ "opus" }, { config.setup({ model = "opus" }).model }, "opts are simple values")
+  config.setup({})
+end)
+
+T.test("settings: a value that could be another flag never reaches the command", function()
+  config.setup({})
+  for _, bad in ipairs({ "--dangerously-skip-permissions", "-x", "", " ", "a b", "a\nb", "$(x)", ("x"):rep(201), 5 }) do
+    T.eq(false, settings.valid(bad), vim.inspect(bad))
+    T.eq(table.concat(config.defaults.providers.claude.cmd, " "), command({ provider = "claude", model = bad, effort = bad }))
+  end
+  for _, good in ipairs({ "opus", "claude-opus-5-6", "us.anthropic.claude:0", "org/model@1", "sonnet[1m]" }) do
+    T.ok(settings.valid(good), good)
+  end
+end)
+
+T.test("settings: models and efforts that go together", function()
+  clean(function()
+    config.setup({})
+    codex_home(MODELS)
+    T.eq({ "big", "small" }, settings.models("codex"), "hidden ones and what is not an ID are left out")
+    T.eq({ "low", "high", "xhigh" }, settings.efforts("codex", "big"))
+    T.eq({ "low" }, settings.efforts("codex", nil), "with the default model, what all of them take")
+    local sel = settings.with({ provider = "codex", model = "big", effort = "xhigh" }, { model = "small" })
+    T.eq({ provider = "codex", model = "small" }, sel, "an effort that the model does not have is dropped")
+    T.eq({ provider = "claude" }, settings.with(sel, { provider = "claude" }), "and a model of another provider")
+    T.eq({ provider = "claude", effort = "max" }, settings.with({ provider = "claude", model = "opus", effort = "max" }, { default = "model" }))
+    -- The list is only a help. Without it, or with a broken one, a model can be typed.
+    for _, text in ipairs({ false, "{", "[]", '{"models":5}', '{"models":[1,{"slug":5}]}' }) do
+      codex_home(text or nil)
+      T.eq({}, settings.models("codex"), tostring(text))
+      T.eq({ "low", "medium", "high" }, settings.efforts("codex", "typed"))
+    end
+  end)
+end)
+
+T.test("settings: the default is only saved on request, for every project, with nothing else in it", function()
+  clean(function()
+    config.setup({ provider = "claude", model = "sonnet" })
+    T.eq({ provider = "claude", model = "sonnet" }, settings.resolve(), "the opts")
+    T.eq(nil, vim.uv.fs_stat(settings.path()))
+    T.ok(settings.save({ provider = "codex", model = "big", effort = "low", token = "secret" }))
+    T.eq({ provider = "codex", model = "big", effort = "low" }, vim.json.decode(table.concat(H.read(settings.path()), "\n")))
+    T.ok(vim.startswith(settings.path(), vim.fn.stdpath("state")), "in the state directory of Neovim")
+    H.fixture() -- another project
+    T.eq({ provider = "codex", model = "big", effort = "low" }, settings.resolve(), "it wins over the opts")
+    -- What cannot be used falls back to the opts, and checkhealth says why.
+    for _, text in ipairs({ "{", "[]", '"x"', '{"provider":"gone"}', '{"provider":5}' }) do
+      vim.fn.writefile({ text }, settings.path())
+      local saved, why = settings.saved()
+      T.eq({ nil, "string" }, { saved, type(why) }, text)
+      T.eq({ provider = "claude", model = "sonnet" }, settings.resolve(), text)
+    end
+    vim.fn.writefile({ '{"provider":"claude","model":"--evil","effort":["x"]}' }, settings.path())
+    T.eq({ provider = "claude" }, settings.resolve())
+  end)
+end)
+
+T.test("settings: the dialog changes this session, the default only when that is checked, and keeps the draft", function()
+  clean(function()
+    H.fixture()
+    codex_home(MODELS)
+    vim.cmd.edit("calc.lua")
+    sherpa.setup({ mappings = false, providers = { claude = { cmd = { "sh" } }, codex = { cmd = { "sh" } } } })
+    sherpa.start()
+    local s = H.session()
+    keys("iFix <C-j>two rows")
+    keys("<Tab>")
+    local d = H.dialog()
+    T.eq({ "Agent settings", " Provider   Claude Code" }, { d.title, d.lines[1] })
+    T.eq({ " Model      CLI default", " Effort     CLI default", " [ ] Set as default" }, vim.list_slice(d.lines, 2, 4))
+    keys("<CR>")
+    T.eq({ " ● Claude Code", "   Codex" }, H.dialog().lines, "the demo is not offered")
+    keys("j<CR>")
+    keys("j<CR>")
+    T.eq({ " ● CLI default", "   big", "   small", "   Other model ID…" }, H.dialog().lines)
+    keys("j<CR>")
+    keys("j<CR>")
+    T.eq({ " ● CLI default", "   low", "   high", "   xhigh" }, H.dialog().lines, "what this model takes")
+    keys("jjj<CR>")
+    T.eq({ provider = "codex", model = "big", effort = "xhigh" }, s.agent)
+    -- A model that is not listed, one that cannot be one, and going back without any.
+    keys("k<CR>")
+    keys("G<CR>") -- no such key: the selection does not move
+    T.eq({ provider = "codex", model = "big", effort = "xhigh" }, s.agent)
+    keys("<CR>")
+    keys("jjj<CR>")
+    T.eq({ "Model ID for Codex", "" }, { H.dialog().title, vim.v.errmsg }, "without E36 in Neovim 0.10")
+    keys("i--yolo<CR>")
+    T.ok(T.notes[#T.notes].msg:find("that is not a model ID: --yolo", 1, true))
+    keys("<CR>")
+    keys("jjj<CR>")
+    keys("imy-model-1<CR>")
+    T.eq({ provider = "codex", model = "my-model-1" }, s.agent, "with the default effort, since xhigh is not known to work")
+    T.eq(nil, vim.uv.fs_stat(settings.path()), "nothing is saved yet")
+    T.ok(H.title(panel.plan_win):find("Codex · my-model-1 · default effort", 1, true), "the Overview says what is used")
+    keys("jj<CR>")
+    T.ok(H.dialog().lines[4]:find("[x] Set as default", 1, true))
+    T.eq(s.agent, settings.saved())
+    keys("<Esc>")
+    T.eq({ true, "Fix \ntwo rows", "new" }, { chat.is_focused(), table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n"), s.state })
+    -- Unchecked it is forgotten again, and the session keeps what it has.
+    keys("<Tab>")
+    keys("jjj<CR>")
+    T.eq(nil, settings.saved())
+    keys("<Esc>")
+    T.eq("my-model-1", s.agent.model)
+    s:stop()
+    sherpa.session = nil
+    sherpa.start()
+    T.eq({ provider = "claude" }, H.session().agent, "the next session starts with the opts again")
+  end)
+end)
+
+T.test("settings: only before the first message, with no key or command for it later", function()
+  clean(function()
+    H.fixture()
+    local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
+    local before = vim.deepcopy(s.agent)
+    s:use({ provider = "claude" })
+    T.eq(before, s.agent)
+    sherpa.chat()
+    T.eq(nil, table.concat(panel.plan_lines(), "\n"):find("settings", 1, true))
+    keys("ix<Tab>")
+    T.eq(nil, H.dialog())
+    for _, name in ipairs(vim.fn.getcompletion("Sherpa ", "cmdline")) do
+      T.eq(nil, name:find("setting", 1, true))
+    end
+  end)
+end)
+
+T.test("settings: the selection of the session is what runs, in every turn", function()
+  clean(function()
+    H.fixture()
+    local args = vim.fn.tempname()
+    local script = vim.fn.tempname()
+    vim.fn.writefile({ "#!/bin/sh", 'echo "$@" >> ' .. args, "cat > /dev/null", [[echo '{"type":"answer","text":"ok"}']] }, script)
+    vim.uv.fs_chmod(script, 493)
+    sherpa.setup({ mappings = false, provider = "claude", model = "opus", providers = { claude = { format = "claude", cmd = { script, "--tools", "Read" } } } })
+    sherpa.start("why?")
+    local s = H.idle()
+    s.agent.effort = "low"
+    s:send("and now?")
+    H.idle()
+    T.eq({ "--tools Read --model opus", "--tools Read --model opus --effort low" }, H.read(args))
+  end)
+end)
+
+T.test("settings: a missing CLI is said before anything is sent, and the goal stays", function()
+  clean(function()
+    H.fixture()
+    sherpa.setup({ mappings = false, providers = { claude = { cmd = { "sherpa-no-claude" } }, codex = { cmd = { "sh" } } } })
+    sherpa.start()
+    local s = H.session()
+    T.ok(H.log():find("sherpa-no-claude is not on your PATH. Install it and log in, or press <Tab> to choose another agent.", 1, true))
+    keys("iFix it<CR>")
+    T.eq({ "new", nil, "Fix it", true }, { s.state, s.busy, chat.text(), chat.is_open() })
+    keys("<Tab>")
+    local d = H.dialog()
+    T.ok(table.concat(d.lines, "\n"):find("! sherpa-no-claude is not on your PATH", 1, true))
+    keys("<CR>")
+    T.ok(H.dialog().lines[1]:find("sherpa-no-claude is not on your PATH", 1, true))
+    keys("j<CR>")
+    keys("<Esc>")
+    T.eq({ "codex", true }, { s.agent.provider, s:can_send() })
+    T.ok(H.health():find("sherpa-no-claude", 1, true))
+  end)
+end)

@@ -1,11 +1,13 @@
 local config = require("sherpa.config")
+local keys = require("sherpa.keys")
+local util = require("sherpa.util")
 
 local M = {}
 
 M.session = nil
 
 local function notify(msg, level)
-  vim.notify("Agent: " .. msg, level or vim.log.levels.WARN)
+  util.notify("Agent: " .. msg, level or vim.log.levels.WARN)
 end
 
 local function active()
@@ -18,7 +20,7 @@ end
 local function need_session()
   local s = active()
   if not s then
-    notify("no active session. Start one with :Sherpa start")
+    notify("no session. Start one with " .. keys.label("start"))
   end
   return s
 end
@@ -69,11 +71,13 @@ function M.setup_highlights()
     SherpaOk = "DiagnosticOk",
     SherpaBusy = "DiagnosticInfo",
     SherpaWaiting = "DiagnosticWarn",
+    SherpaBadge = "DiffAdd",
+    SherpaBadgeHint = "Pmenu",
   }
   for name, target in pairs(links) do
     vim.api.nvim_set_hl(0, name, { link = target, default = true })
   end
-  -- Edit mode is orange. The fills are that orange mixed into the theme background.
+  -- What the user changes in a proposal is orange. The fills are that orange mixed into the theme background.
   local orange = vim.o.background == "light" and 0xaf3a03 or 0xfe8019
   local dark = vim.o.background == "light" and 0xffffff or 0x1d2021
   local set = function(name, val)
@@ -107,75 +111,58 @@ function M.setup_highlights()
   set("SherpaEditHint", { fg = orange, bg = blend(orange, 0.16), ctermfg = cterm, ctermbg = faint })
 end
 
-M.default_keys = {
-  { "s", "n", "start", "start a session" },
-  { "a", "n", "accept", "accept, continue, or answer the decision" },
-  { "q", "n", "ask", "ask about this line, or ask for a revision" },
-  { "q", "x", "ask", "ask about the selection, or ask for a revision" },
-  { "e", "n", "edit", "edit the proposal in place, again to finish" },
-  { "n", "n", "next_chunk", "next chunk of the change" },
-  { "p", "n", "prev_chunk", "previous chunk of the change" },
-  { "d", "n", "discard", "discard the proposal" },
-  { "c", "n", "cancel", "cancel the running agent" },
-  { "x", "n", "exit", "exit the session" },
-}
-
-M.skipped_mappings = {}
-
-local function setup_mappings()
-  local m = config.options.mappings
-  M.skipped_mappings = {}
-  if not m or not m.prefix then
-    return
-  end
-  for _, k in ipairs(M.default_keys) do
-    local lhs, mode, sub = m.prefix .. k[1], k[2], k[3]
-    local existing = vim.fn.maparg(lhs, mode)
-    if existing:find("Sherpa " .. sub, 1, true) then
-      -- Already ours, from an earlier setup() call.
-    elseif existing ~= "" then
-      table.insert(M.skipped_mappings, mode .. " " .. lhs)
-    elseif mode == "x" then
-      -- Typed from visual mode so the command receives the '<,'> range.
-      vim.keymap.set("x", lhs, ":Sherpa " .. sub .. "<CR>", { silent = true, desc = "Agent: " .. k[4] })
-    else
-      vim.keymap.set("n", lhs, "<Cmd>Sherpa " .. sub .. "<CR>", { desc = "Agent: " .. k[4] })
-    end
-  end
-end
-
 function M.setup(opts)
   config.setup(opts)
   M.setup_highlights()
-  setup_mappings()
+  keys.setup()
 end
 
 -- Actions ----------------------------------------------------------------------
 
+--- Start a session, or go to Comms in the one that is open. The first message is the goal.
+--- @param goal string|nil sent at once. Without it the message box opens and nothing runs yet.
 function M.start(goal)
-  if active() and M.session.state ~= "done" then
-    return notify("a session is already running. Use :Sherpa stop first")
+  local s = active()
+  if s and s.state ~= "new" and not (goal and s.state == "done") then
+    if goal then
+      return notify("a session is already running. Use :Sherpa exit first")
+    end
+    return require("sherpa.panel").focus()
   end
-  prompt("Agent: what do you want to build or change?", goal, function(text)
+  local chat = require("sherpa.chat")
+  if not s or s.state == "done" then
     M.setup_highlights()
-    M.session = require("sherpa.session").new(text)
-    M.session:start()
-  end, { heading = "Sherpa ⛰︎ AI pairing for Neovim" })
+    if s then
+      s:close()
+    end
+    s = require("sherpa.session").new()
+    M.session = s
+    s:open(goal ~= nil)
+  end
+  if not goal then
+    return chat.open(s)
+  elseif s:can_send() then
+    chat.close()
+    return s:send(goal)
+  end
+  chat.keep(s, goal)
 end
 
---- The one key that moves a session forward: accept what is under review,
---- answer the pending decision, or continue after a pause.
+--- The one key that moves a session forward. The Overview says what it does right now.
 function M.accept()
   local s = need_session()
   if not s then
     return
   end
-  if s.busy then
-    return s:accept()
-  elseif s.state == "decision" then
+  local act = s:action()
+  if s.state == "new" then
+    return M.start()
+  elseif act and act.id == "decide" then
     return M.decide()
-  elseif s.state == "held" then
+  elseif act and act.id == "next" then
     return s:next()
+  elseif act and act.id == "confirm" then
+    return M.discard()
   end
   return s:accept()
 end
@@ -192,7 +179,9 @@ function M.context(line1, line2)
   local lines = vim.api.nvim_buf_get_lines(buf, line1 - 1, math.min(line2, line1 + max - 1), false)
   local name = vim.api.nvim_buf_get_name(buf)
   local root = require("sherpa.util").realpath(vim.fn.getcwd())
+  local s = active()
   return {
+    proposed = s and s.live and s.live.buf == buf or nil,
     file = name ~= "" and require("sherpa.util").rel(root, require("sherpa.util").realpath(name)) or nil,
     start_line = line1,
     end_line = line1 + #lines - 1,
@@ -200,29 +189,26 @@ function M.context(line1, line2)
   }
 end
 
---- Ask a question, or ask for a different plan or change while one is under review.
---- ctx is captured before any prompt opens.
-function M.ask(question, ctx)
+--- Send a message, or open the message box.
+--- @param ctx table|nil what it is about, by default the line with the cursor
+--- @param selected boolean|nil whether that is a selection
+function M.chat(text, ctx, selected)
   local s = need_session()
   if not s then
     return
   end
-  if ctx == nil then
+  if ctx == nil and s.state ~= "new" then
     ctx = M.context()
   end
-  local revises = s:revisable()
-  local title = revises and ("Ask Agent or revise the " .. revises) or "Ask Agent"
-  if ctx then
-    local where = (ctx.file or "buffer") .. ":" .. ctx.start_line
-    if ctx.end_line ~= ctx.start_line then
-      where = where .. "-" .. ctx.end_line
-    end
-    title = title .. (revises and (" (" .. vim.fs.basename(where) .. ")") or (" about " .. where))
+  local chat = require("sherpa.chat")
+  if not text then
+    return chat.open(s, ctx or nil, selected)
+  elseif s:can_send() then
+    return s:send(text, ctx or nil)
   end
-  prompt(title, question, function(text)
-    s:ask(text, ctx or nil)
-  end)
 end
+
+M.ask = M.chat
 
 function M.revise(feedback)
   local s = need_session()
@@ -237,14 +223,12 @@ function M.revise(feedback)
   end)
 end
 
---- Toggle edit mode for the change under review.
-function M.edit()
-  local s = need_session()
-  return s and s:edit()
-end
-
 function M.activity()
-  require("sherpa.panel").focus()
+  local panel = require("sherpa.panel")
+  if panel.is_open() and vim.api.nvim_get_current_win() == panel.log_win then
+    return panel.leave()
+  end
+  panel.focus()
 end
 
 --- End the session. Without a choice this asks first, and cancelling does nothing.
@@ -262,7 +246,8 @@ function M.exit(choice)
   require("sherpa.input").exit({
     busy = s.busy ~= nil,
     proposal = s.proposal ~= nil,
-    editing = s.editing ~= nil,
+    edited = s.proposal and s.proposal.user_edited,
+    draft = require("sherpa.chat").text() ~= "",
     steps = steps,
     files = files,
   }, function(id)
@@ -272,9 +257,36 @@ function M.exit(choice)
   end)
 end
 
-function M.discard()
+--- Ask before something is thrown away.
+local function confirm(s, title, lines, yes, fn)
+  require("sherpa.input").confirm({ title = title, lines = lines, yes = yes }, function()
+    if active() == s then
+      fn()
+    end
+  end)
+end
+
+local YOUR_EDITS = "! Your edits to the change are not accepted and will be lost."
+
+--- @param sure boolean|nil the user has confirmed it. Without it only edits of theirs are asked about.
+function M.discard(sure)
   local s = need_session()
-  return s and s:discard()
+  if not s then
+    return
+  end
+  require("sherpa.live").sync(s)
+  local p = s.state == "change_review" and s.proposal
+  local edited = p and p.user_edited and not util.lines_equal(p.new_lines, p.base_lines)
+  if sure or not (s.confirm or edited) or s.busy then
+    return s:discard()
+  end
+  local lines = { p and ("Discard the change \"" .. p.title .. "\"? The file stays as it was before it.") or "Discard the plan? Nothing was applied from it." }
+  if edited then
+    lines[2] = YOUR_EDITS
+  end
+  confirm(s, p and "Discard the change?" or "Discard the plan?", lines, "Discard", function()
+    s:discard()
+  end)
 end
 
 function M.replan(reason)
@@ -283,6 +295,12 @@ function M.replan(reason)
     return
   end
   prompt("Agent: why replan? (may be empty)", reason, function(text)
+    require("sherpa.live").sync(s)
+    if s.proposal and s.proposal.user_edited and not s.busy then
+      return confirm(s, "Plan again?", { "The change under review is dropped for a new plan.", YOUR_EDITS }, "Plan again", function()
+        s:replan(text)
+      end)
+    end
     s:replan(text)
   end, { allow_empty = true })
 end
@@ -331,7 +349,8 @@ function M.goto_change()
   if not p then
     return notify("there is no proposal to show")
   end
-  require("sherpa.nav").show(p.bufnr, require("sherpa.proposal").first_line(p), true)
+  require("sherpa.live").show(s, true)
+  s:refresh()
 end
 
 --- Go to another chunk of the change under review, also while it is edited in place.
@@ -344,10 +363,11 @@ function M.jump(by)
   local p = s.proposal
   if not p then
     return notify("there is no change under review to go through")
-  elseif p.stale then
-    return notify("the change is stale: undo your edits or use :Sherpa next")
+  elseif not s.live then
+    return notify("the change is not in the file right now. " .. keys.label("accept") .. " puts it back")
   end
-  local chunks = require("sherpa.proposal").chunks(p, s.editing and vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false))
+  require("sherpa.live").sync(s)
+  local chunks = require("sherpa.proposal").chunks(p)
   if #chunks == 0 then
     return notify("nothing differs from the file any more")
   end
@@ -389,10 +409,10 @@ function M.status()
   end
   notify(
     string.format(
-      "state=%s%s provider=%s accepted=%d decisions=%d",
+      "state=%s%s agent=%s accepted=%d decisions=%d",
       s.state,
       s.busy and (" (" .. s.busy.kind .. ")") or "",
-      config.options.provider,
+      require("sherpa.settings").describe(s.agent),
       #s.accepted,
       #s.decisions
     ),
@@ -407,18 +427,20 @@ M.subcommands = {
     M.start(a.text)
   end,
   accept = M.accept,
-  ask = function(a)
+  chat = function(a)
     local ctx
     if a.range > 0 then
       ctx = M.context(a.line1, a.line2)
     end
-    M.ask(a.text, ctx)
+    M.chat(a.text, ctx, ctx ~= nil)
   end,
   revise = function(a)
     M.revise(a.text)
   end,
-  edit = M.edit,
-  discard = M.discard,
+  edit = M.goto_change, -- the change can be edited wherever it is shown
+  discard = function()
+    M.discard()
+  end,
   replan = function(a)
     M.replan(a.text)
   end,
@@ -446,6 +468,8 @@ M.subcommands = {
   end,
   status = M.status,
 }
+
+M.subcommands.ask = M.subcommands.chat
 
 function M.command(opts)
   local sub, rest = opts.args:match("^%s*(%S*)%s*(.-)%s*$")

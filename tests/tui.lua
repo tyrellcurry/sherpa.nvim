@@ -25,7 +25,10 @@ function M.open(child, columns, lines)
     vim.fn.writefile(vim.split(string.format("vim.opt.rtp:prepend(%q)\n", T.root) .. child, "\n"), init)
     cmd = { vim.v.progpath, "-u", "NONE", "-i", "NONE", "--listen", socket, "-S", init }
   end
-  local opts = { width = columns, height = lines, cwd = cwd }
+  local code
+  local opts = { width = columns, height = lines, cwd = cwd, on_exit = function(_, c)
+    code = c
+  end }
   local job
   if vim.fn.has("nvim-0.11") == 1 then
     job = vim.fn.jobstart(cmd, vim.tbl_extend("error", opts, { term = true }))
@@ -71,9 +74,25 @@ function M.open(child, columns, lines)
     no_prompt(" after " .. k)
     t.lua("return 1")
   end
+  --- Answer the prompts of Neovim itself until there is none.
+  function t.settle()
+    connect()
+    for _ = 1, 20 do
+      vim.wait(40)
+      if not vim.rpcrequest(chan, "nvim_get_mode").mode:find("^r") then
+        return
+      end
+      t.send("<CR>")
+    end
+    error("Neovim still waits at a prompt:\n" .. t.screen(), 2)
+  end
   --- Wait until the other Neovim has ended by itself, and get its exit code.
   function t.exit_code()
-    return vim.fn.jobwait({ job }, 5000)[1]
+    -- Not with jobwait(): Neovim 0.10 does not read the terminal while it waits.
+    vim.wait(5000, function()
+      return code ~= nil
+    end, 10)
+    return code
   end
   --- The rows of the sidebar, without the code and the separator at its left.
   function t.rows()

@@ -1,5 +1,8 @@
 --- Small floating prompts. Callbacks always run after the float is closed, so the
 --- cursor is back in the window the user came from.
+local settings = require("sherpa.settings")
+local util = require("sherpa.util")
+
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("sherpa_input")
@@ -43,7 +46,7 @@ end
 
 --- Draw the border of a dialog into `buf`.
 --- @param size table { width, height } of the window, and { x, y }: the room outside the
---- border. A heading is in the middle of the room above it.
+--- border.
 local function draw_frame(buf, size, opts)
   local line = size.width - 2 * size.x - 2 -- between the corners
   local lines, marks = {}, {}
@@ -57,12 +60,8 @@ local function draw_frame(buf, size, opts)
     lines[#lines + 1] = text
   end
   local B = "SherpaFloatBorder"
-  for i = 1, size.y do
-    if opts.heading and i == (size.y + 1) / 2 then
-      row({ { "   " }, { fit(opts.heading, line - 4), "SherpaFloatTitle" } }) -- over the title
-    else
-      lines[#lines + 1] = ""
-    end
+  for _ = 1, size.y do
+    lines[#lines + 1] = ""
   end
   local title = fit(opts.title, line - 4)
   row({ { "╭─", B }, { " " .. title .. " ", "SherpaFloatTitle" }, { string.rep("─", line - 3 - vim.api.nvim_strwidth(title)) .. "╮", B } })
@@ -92,8 +91,7 @@ local function scratch(name)
   return buf
 end
 
---- @param opts table { title, footer, height, hang, heading }. Without a height it is as
---- high as its text. The heading goes above the border, for which there is more room then.
+--- @param opts table { title, footer, height, hang }. Without a height it is as high as its text.
 local function open_float(lines, opts)
   local buf, frame_buf = scratch("sherpa_dialog"), scratch("sherpa_frame")
   if opts.hang then
@@ -106,18 +104,16 @@ local function open_float(lines, opts)
   local function layout(rows)
     local columns, screen = vim.o.columns, vim.o.lines - vim.o.cmdheight
     local x = columns >= 70 and 2 or 1
-    local inner = screen >= rows + 8 and 1 or 0
-    -- An odd number of rows, so that the heading has a middle one.
-    local y = opts.heading and screen >= rows + 12 and 3 or inner
+    local y = screen >= rows + 8 and 1 or 0
     local width = math.max(1, math.min(76, columns - 4 * x - 4))
-    local height = math.max(1, math.min(rows, screen - 2 * (y + inner) - 2))
-    local size = { width = width + 4 * x + 2, height = height + 2 * (y + inner) + 2, x = x, y = y }
+    local height = math.max(1, math.min(rows, screen - 4 * y - 2))
+    local size = { width = width + 4 * x + 2, height = height + 4 * y + 2, x = x, y = y }
     local row = math.max(0, math.floor((screen - size.height) / 2))
     local col = math.max(0, math.floor((columns - size.width) / 2))
     local function at(w, h, r, c, z)
       return { relative = "editor", width = w, height = h, row = r, col = c, zindex = z }
     end
-    return size, at(size.width, size.height, row, col, 60), at(width, height, row + y + inner + 1, col + 2 * x + 1, 61)
+    return size, at(size.width, size.height, row, col, 60), at(width, height, row + 2 * y + 1, col + 2 * x + 1, 61)
   end
   local function place()
     local _, _, cfg = layout(opts.height or #lines)
@@ -131,7 +127,10 @@ local function open_float(lines, opts)
   local _, back, front = layout(opts.height or #lines)
   local shared = { style = "minimal", border = "none" }
   frame = vim.api.nvim_open_win(frame_buf, false, vim.tbl_extend("error", back, shared, { focusable = false }))
-  win = vim.api.nvim_open_win(buf, true, vim.tbl_extend("error", front, shared))
+  win = vim.api.nvim_open_win(buf, false, vim.tbl_extend("error", front, shared))
+  -- Not entered while it is opened: until then Neovim 0.10 has the title bar of the window
+  -- before it in there, and reports that a dialog of one row has no room for that.
+  vim.api.nvim_set_current_win(win)
   vim.wo[frame].wrap = false
   local wo = vim.wo[win]
   wo.wrap, wo.linebreak = true, true
@@ -164,7 +163,7 @@ end
 
 --- Prompts take prose, not code: no completion menu and no ghost text in them.
 --- Only this buffer is affected; completion elsewhere is left as configured.
-local function no_completion(buf)
+function M.no_completion(buf)
   local b = vim.b[buf]
   b.completion = false -- blink.cmp
   b.minicompletion_disable = true
@@ -196,16 +195,22 @@ local function closer(win)
 end
 
 --- Free text prompt. <CR> submits, <C-j> inserts a newline, <Esc> or q in normal mode cancels.
+--- @param opts table { title, allow_empty, height, footer, on_cancel }
 function M.text(opts, on_submit)
   local buf, win = open_float({ "" }, {
     title = opts.title,
-    heading = opts.heading,
-    height = 4,
-    footer = { { "<CR>", "send" }, { "<C-j>", "newline" }, { "<Esc>", "cancel" } },
+    height = opts.height or 4,
+    footer = opts.footer or { { "<CR>", "send" }, { "<C-j>", "newline" }, { "<Esc>", "cancel" } },
   })
-  no_completion(buf)
+  M.no_completion(buf)
   vim.bo[buf].filetype = "sherpa_prompt"
   local close = closer(win)
+  local function cancel()
+    close()
+    if opts.on_cancel then
+      vim.schedule(opts.on_cancel)
+    end
+  end
   local function submit()
     local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
     close()
@@ -220,8 +225,8 @@ function M.text(opts, on_submit)
   end
   map({ "n", "i" }, "<CR>", submit)
   map({ "n", "i" }, "<C-s>", submit)
-  map("n", "<Esc>", close)
-  map("n", "q", close)
+  map("n", "<Esc>", cancel)
+  map("n", "q", cancel)
   vim.cmd.startinsert()
   return buf, win
 end
@@ -339,9 +344,78 @@ local function ignore_keys(map)
   end
 end
 
---- Exit dialog: a list of three choices and nothing else to move to. Cancel is selected
---- first and is also what <Esc> does.
---- info: { busy, proposal, editing, steps, files }
+--- A dialog in which only some rows can be selected, and nothing else can be moved to.
+--- @param lines string[] a line that starts with "!" is a warning
+--- @param opts table { title, footer, hang, first = the first of those rows, count, at }
+--- @param on_pick fun(at: integer) runs after the dialog is closed
+--- @param on_close fun()|nil runs after it was closed in any other way
+local function menu(lines, opts, on_pick, on_close)
+  local buf, win = open_float(lines, opts)
+  for i, l in ipairs(lines) do
+    if l:sub(1, 1) == "!" then
+      vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { line_hl_group = "WarningMsg" })
+    end
+  end
+  vim.bo[buf].modifiable = false
+
+  -- The selection is kept here and the cursor only follows it.
+  local at, mark, group = opts.at or 1, nil, selection_group()
+  local function show()
+    local row = opts.first + at - 1
+    mark = vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { id = mark, line_hl_group = group })
+    vim.api.nvim_win_set_cursor(win, { row, 0 })
+  end
+  show()
+
+  local close = closer(win)
+  local over = false
+  local function finish(fn, ...)
+    if not over then
+      over = true
+      close()
+      if fn then
+        local args = { ... }
+        vim.schedule(function()
+          fn(unpack(args))
+        end)
+      end
+    end
+  end
+  local map = function(lhs, rhs)
+    vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true })
+  end
+  ignore_keys(map)
+  local function move(by)
+    return function()
+      at = math.max(1, math.min(opts.count, at + by))
+      show()
+    end
+  end
+  map("j", move(1))
+  map("<Down>", move(1))
+  map("k", move(-1))
+  map("<Up>", move(-1))
+  map("<CR>", function()
+    finish(on_pick, at)
+  end)
+  map("<Esc>", function()
+    finish(on_close)
+  end)
+  -- Whatever else moves the cursor, a search or the scroll wheel, does not select.
+  vim.api.nvim_create_autocmd("CursorMoved", { buffer = buf, callback = show })
+  -- Leaving the dialog any other way closes it as well.
+  vim.api.nvim_create_autocmd("WinLeave", {
+    buffer = buf,
+    once = true,
+    callback = vim.schedule_wrap(function()
+      finish(on_close)
+    end),
+  })
+  return buf, win
+end
+
+--- Exit dialog. Cancel is selected first and is also what <Esc> does.
+--- info: { busy, proposal, edited, draft, steps, files }
 function M.exit(info, on_choice)
   local n = info.steps
   local lines = {
@@ -351,80 +425,183 @@ function M.exit(info, on_choice)
   if info.busy then
     lines[#lines + 1] = "! The agent is running and will be stopped."
   end
-  if info.editing then
+  if info.edited then
     lines[#lines + 1] = "! Your hand edits to the proposal are not accepted and will be lost."
   elseif info.proposal then
     lines[#lines + 1] = "! The proposal under review is not applied and will be lost."
+  end
+  if info.draft then
+    lines[#lines + 1] = "! The message that you have not sent will be lost."
   end
   if lines[#lines] ~= "" then
     lines[#lines + 1] = ""
   end
   lines[#lines + 1] = "Accepted changes: " .. (n == 0 and "none yet" or string.format("%d in %d file%s", n, info.files, info.files == 1 and "" or "s"))
   lines[#lines + 1] = ""
-  local first, ids = #lines + 1, {}
-  local function option(id, text)
-    lines[#lines + 1] = text
-    ids[#ids + 1] = id
-  end
-  option("cancel", " Cancel        Keep the session running.")
-  option("keep", " Save & Exit   End the session. Accepted changes are saved.")
-  option("nuke", " Nuke          End the session. All changes it made are discarded.")
+  local first, ids = #lines + 1, { "cancel", "keep", "nuke" }
   vim.list_extend(lines, {
+    " Cancel        Keep the session running.",
+    " Save & Exit   End the session. Accepted changes are saved.",
+    " Nuke          End the session. All changes it made are discarded.",
     "",
     "Nuke takes every accepted change of this session back out of your files. Your own edits stay. If one overlaps a session change, nothing is discarded and the session goes on.",
   })
-
-  local buf, win = open_float(lines, {
+  return menu(lines, {
     title = "Exit this Agent session?",
     footer = { { "j/k or Up/Down", "select" }, { "<CR>", "confirm" }, { "<Esc>", "cancel" } },
     hang = [[^ \S.\{-}\s\{3,}]], -- what an option does wraps under itself
-  })
-  for i, l in ipairs(lines) do
-    if l:sub(1, 1) == "!" then
-      vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { line_hl_group = "WarningMsg" })
-    end
-  end
-  vim.bo[buf].modifiable = false
-
-  -- The selection is kept here and the cursor only follows it.
-  local at, mark, group = 1, nil, selection_group()
-  local function show()
-    local row = first + at - 1
-    mark = vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { id = mark, line_hl_group = group })
-    vim.api.nvim_win_set_cursor(win, { row, 0 })
-  end
-  show()
-
-  local close = closer(win)
-  local map = function(lhs, rhs)
-    vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true })
-  end
-  ignore_keys(map)
-  local function move(by)
-    return function()
-      at = math.max(1, math.min(#ids, at + by))
-      show()
-    end
-  end
-  map("j", move(1))
-  map("<Down>", move(1))
-  map("k", move(-1))
-  map("<Up>", move(-1))
-  map("<CR>", function()
-    local id = ids[at]
-    close()
-    if id ~= "cancel" then
-      vim.schedule(function()
-        on_choice(id)
-      end)
+    first = first,
+    count = #ids,
+  }, function(at)
+    if ids[at] ~= "cancel" then
+      on_choice(ids[at])
     end
   end)
-  map("<Esc>", close)
-  -- Whatever else moves the cursor, a search or the scroll wheel, does not select.
-  vim.api.nvim_create_autocmd("CursorMoved", { buffer = buf, callback = show })
-  -- Leaving the dialog any other way is a cancel as well.
-  vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
-  return buf, win
+end
+
+--- Ask before something is thrown away. "Keep it" is selected first and is also what <Esc> does.
+--- @param opts table { title, lines, yes }
+function M.confirm(opts, on_yes)
+  local lines = vim.list_slice(opts.lines)
+  vim.list_extend(lines, { "", " Keep it", " " .. opts.yes })
+  return menu(lines, {
+    title = opts.title,
+    footer = { { "j/k", "select" }, { "<CR>", "confirm" }, { "<Esc>", "keep it" } },
+    first = #lines - 1,
+    count = 2,
+  }, function(at)
+    if at == 2 then
+      on_yes()
+    end
+  end)
+end
+
+-- Agent settings -----------------------------------------------------------------
+
+local OTHER = "Other model ID"
+
+--- Choose one of `items`, or go back with <Esc>.
+local function pick(title, items, current, on_pick, on_back)
+  local lines, at = {}, 1
+  for i, item in ipairs(items) do
+    local here = item.id == current and not item.other
+    at = here and i or at
+    lines[i] = string.format(" %s %s%s", here and "●" or " ", item.label, item.note and ("   " .. item.note) or "")
+  end
+  menu(lines, {
+    title = title,
+    footer = { { "j/k", "select" }, { "<CR>", "choose" }, { "<Esc>", "back" } },
+    first = 1,
+    count = #items,
+    at = at,
+  }, function(i)
+    on_pick(items[i])
+  end, on_back)
+end
+
+--- Pick the provider, the model and the effort. What is chosen counts at once.
+--- @param sel table the selection, see settings.lua. It is not changed.
+--- @param on_change fun(sel: table)
+--- @param on_close fun()
+function M.settings(sel, on_change, on_close)
+  local main
+  local function change(at, by)
+    sel = settings.with(sel, by)
+    on_change(sel)
+    main(at)
+  end
+  local function back(at)
+    return function()
+      main(at)
+    end
+  end
+
+  local function pick_provider(at)
+    pick("Provider", vim.tbl_map(function(name)
+      local missing = settings.missing(name)
+      return { id = name, label = settings.name(name), note = missing and (missing .. " is not on your PATH") }
+    end, settings.providers(sel)), sel.provider, function(item)
+      change(at, { provider = item.id })
+    end, back(at))
+  end
+
+  local function type_model(at)
+    M.text({
+      title = "Model ID for " .. settings.name(sel.provider),
+      height = 1,
+      footer = { { "<CR>", "use it" }, { "<Esc>", "back" } },
+      on_cancel = back(at),
+    }, function(id)
+      if not settings.valid(id) then
+        util.notify("Agent: that is not a model ID: " .. id, vim.log.levels.WARN)
+        return main(at)
+      end
+      change(at, { model = id })
+    end)
+  end
+
+  local function pick_value(at, what, title, values)
+    local items = { { label = settings.default(sel.provider, what) } }
+    for _, v in ipairs(values) do
+      items[#items + 1] = { id = v, label = v }
+    end
+    if what == "model" then
+      if sel.model and not vim.tbl_contains(values, sel.model) then
+        items[#items + 1] = { id = sel.model, label = sel.model }
+      end
+      items[#items + 1] = { other = true, label = OTHER .. "…" }
+    end
+    pick(title, items, sel[what], function(item)
+      if item.other then
+        return type_model(at)
+      end
+      change(at, item.id and { [what] = item.id } or { default = what })
+    end, back(at))
+  end
+
+  function main(at)
+    local rows = {
+      { " Provider   " .. settings.name(sel.provider), pick_provider },
+    }
+    if settings.selectable(sel.provider) then
+      rows[2] = { " Model      " .. (sel.model or settings.default(sel.provider, "model")), function(i)
+        pick_value(i, "model", "Model for " .. settings.name(sel.provider), settings.models(sel.provider))
+      end }
+      rows[3] = { " Effort     " .. (sel.effort or settings.default(sel.provider, "effort")), function(i)
+        pick_value(i, "effort", "Effort", settings.efforts(sel.provider, sel.model))
+      end }
+    end
+    local saved = settings.same(sel, settings.saved())
+    rows[#rows + 1] = { saved and " [x] Set as default" or " [ ] Set as default", function(i)
+      local ok, err = settings.save(not saved and sel or nil)
+      if not ok then
+        util.notify("Agent: the default was not saved: " .. err, vim.log.levels.ERROR)
+      end
+      main(i)
+    end }
+
+    local lines = vim.tbl_map(function(r)
+      return r[1]
+    end, rows)
+    lines[#lines + 1] = ""
+    local missing = settings.missing(sel.provider)
+    if missing then
+      lines[#lines + 1] = string.format("! %s is not on your PATH. Install it and log in, or choose another provider.", missing)
+      lines[#lines + 1] = ""
+    end
+    lines[#lines + 1] = saved and "New sessions in every project start with this."
+      or "This is for this session only. Set it as default to start every session in every project with it."
+    menu(lines, {
+      title = "Agent settings",
+      footer = { { "j/k", "select" }, { "<CR>", "change" }, { "<Esc>", "back to your message" } },
+      first = 1,
+      count = #rows,
+      at = math.min(at, #rows),
+    }, function(i)
+      rows[i][2](i)
+    end, on_close)
+  end
+  main(1)
 end
 
 return M

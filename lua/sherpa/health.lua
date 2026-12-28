@@ -10,30 +10,40 @@ function M.check()
     h.error("Neovim 0.10 or newer is required")
   end
 
-  local name = config.options.provider
-  local p = config.options.providers[name]
+  local settings = require("sherpa.settings")
+  local saved, why = settings.saved()
+  if why then
+    h.warn("the saved default is not used: " .. why)
+  end
+  local sel = settings.resolve()
+  local p = config.options.providers[sel.provider]
   if not p then
-    h.error("provider '" .. tostring(name) .. "' is not defined in providers")
+    h.error("provider '" .. tostring(sel.provider) .. "' is not defined in providers")
   elseif p.format == "fake" then
     h.ok("provider: fake (in-process demo, no agent is called)")
   else
     local cmd = type(p.cmd) == "table" and p.cmd[1] or nil
-    if cmd and vim.fn.executable(cmd) == 1 then
-      h.ok(string.format("provider: %s (%s)", name, vim.fn.exepath(cmd)))
-    elseif cmd then
-      h.error(string.format("provider %s: command '%s' is not executable", name, cmd))
+    if not cmd then
+      h.info("provider " .. sel.provider .. " builds its command with a function")
+    elseif settings.missing(sel.provider) then
+      h.error(string.format("provider %s: command '%s' is not executable", sel.provider, cmd))
     else
-      h.info("provider " .. name .. " builds its command with a function")
+      h.ok(string.format("provider: %s (%s)", sel.provider, vim.fn.exepath(cmd)))
     end
+    h.info("new sessions use " .. settings.describe(sel) .. (saved and ", the default saved in " .. settings.path() or ", from setup()"))
   end
 
-  local skipped = require("sherpa").skipped_mappings
-  if #skipped > 0 then
-    h.warn("default mappings skipped because the keys are already mapped: " .. table.concat(skipped, ", "))
+  local keys = require("sherpa.keys")
+  local taken, shadowed = keys.conflicts()
+  if #taken > 0 then
+    h.warn("default mappings skipped because the keys are already mapped: " .. table.concat(taken, ", "))
   elseif config.options.mappings then
     h.ok("mappings under " .. tostring(config.options.mappings.prefix))
   else
     h.info("default mappings are disabled")
+  end
+  if #shadowed > 0 then
+    h.warn("some buffers have a mapping of their own on a Sherpa key: " .. table.concat(shadowed, ", "))
   end
 end
 

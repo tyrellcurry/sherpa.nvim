@@ -115,7 +115,9 @@ end
 
 --- Show buf at line in the editor window, remembering where that window was.
 --- @param focus boolean move the cursor into that window (explicit user request only)
-function M.show(buf, line, focus)
+--- @param above integer|nil how many virtual lines there are above the line. Those above the
+--- first line of a file are only in view when they are asked for.
+function M.show(buf, line, focus, above)
   local win = M.editor_win(buf)
   push(win)
   if focus then
@@ -128,6 +130,11 @@ function M.show(buf, line, focus)
   end
   line = math.min(math.max(line or 1, 1), vim.api.nvim_buf_line_count(buf))
   vim.api.nvim_win_set_cursor(win, { line, 0 })
+  if line == 1 and above and above > 0 then
+    vim.api.nvim_win_call(win, function()
+      vim.fn.winrestview({ topline = 1, topfill = math.min(above, vim.api.nvim_win_get_height(win) - 1) })
+    end)
+  end
   if focus then
     vim.api.nvim_set_current_win(win)
   end
@@ -154,14 +161,14 @@ function M.jump(buf, chunks, by)
   end
   at = (at + by - 1) % #chunks + 1
   local chunk = chunks[at]
-  win = M.show(buf, chunk.line, true)
+  win = M.show(buf, chunk.line, true, chunk.above)
   -- All of the chunk is in view if it fits, with the lines that are only drawn.
   local height = vim.api.nvim_win_get_height(win)
   vim.cmd("normal! zv")
   if vim.fn.winline() + chunk.rows - 1 > height or vim.fn.winline() <= chunk.above then
-    vim.cmd("normal! " .. (chunk.rows < height / 2 and "zz" or "zt"))
+    vim.cmd("normal! " .. (chunk.rows + chunk.above < height / 2 and "zz" or "zt"))
   end
-  if chunk.above > 0 then
+  if chunk.above > 0 and chunk.line == 1 then
     vim.fn.winrestview({ topline = 1, topfill = math.min(chunk.above, height - 1) })
   end
   return at
@@ -169,14 +176,15 @@ end
 
 --- Automatic follow for a fresh proposal. Returns false when it declined to move anything.
 --- The focus stays where it is, so from the sidebar only the code window changes.
-function M.follow(enabled, origin, buf, line)
+--- @param moved boolean whether the user went somewhere else since they asked for it
+function M.follow(enabled, moved, buf, line, above)
   local win = work_win()
-  if not enabled or (win and not is_blank(win) and M.moved_since(origin)) then
+  if not enabled or (win and not is_blank(win) and moved) then
     return false
   elseif win == vim.api.nvim_get_current_win() and vim.api.nvim_get_mode().mode ~= "n" then
     return false
   end
-  M.show(buf, line, false)
+  M.show(buf, line, false, above)
   return true
 end
 

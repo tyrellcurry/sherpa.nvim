@@ -51,6 +51,9 @@ function M.build(session, obj)
     end
   end
   vim.bo[bufnr].buflisted = true
+  if not vim.bo[bufnr].modified then
+    pcall(vim.cmd, "silent! checktime " .. bufnr) -- the agent read the file on disk
+  end
   local base = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local base_text = util.to_text(base)
 
@@ -92,16 +95,21 @@ function M.build(session, obj)
     file = abs,
     rel = util.rel(session.root, abs),
     bufnr = bufnr,
+    -- What the buffer and the file had, and whether the buffer had unsaved text in it.
     base_lines = base,
+    disk = util.read(abs),
+    modified = vim.bo[bufnr].modified,
+    -- The current version, with what the user changed in it, and the one of the agent.
     new_lines = util.to_lines(new_text),
-    -- What the agent proposed, kept so hand edits can be told apart from it.
     agent_lines = util.to_lines(new_text),
+    reviewed = nil, -- the last version that the agent reviewed after an edit
     is_new = not stat,
     step = step or #steps,
     step_complete = obj.step_complete ~= false,
     title = obj.title,
     explanation = type(obj.explanation) == "string" and obj.explanation or "",
-    stale = false,
+    seen = false, -- whether the user had it in a window
+    changed_on_disk = false,
     user_edited = false,
   }
 end
@@ -110,38 +118,32 @@ function M.hunks(p)
   return util.diff(util.to_text(p.base_lines), util.to_text(p.new_lines), { result_type = "indices" }) or {}
 end
 
---- The changed chunks as places in a buffer that holds `lines`, from the top: the line to be on, the
---- rows from there that belong to the chunk, and how many of them are drawn above that line.
---- @param lines table|nil the text while it is edited. Without it, the file with the preview.
-function M.chunks(p, lines)
+--- The changed chunks as places in the buffer that has the change in it, from the top: the line
+--- to be on, how many rows of the chunk there are from that line on, and how many removed lines
+--- are drawn above it.
+function M.chunks(p)
   local out = {}
-  if lines then
-    for _, h in ipairs(util.diff(util.to_text(p.base_lines), util.to_text(lines), { result_type = "indices" }) or {}) do
-      out[#out + 1] = { line = math.min(math.max(h[3], 1), #lines), rows = math.max(h[4], 1), above = 0 }
-    end
-    return out
-  end
   for _, h in ipairs(M.hunks(p)) do
-    local sa, ca, _, cb = unpack(h)
-    out[#out + 1] = { line = math.max(sa, 1), rows = math.max(ca, 1) + cb, above = sa == 0 and cb or 0 }
+    local _, ca, sb, cb = unpack(h)
+    local above = cb > 0 or sb == 0
+    out[#out + 1] = {
+      line = math.min(math.max(sb, 1), #p.new_lines),
+      rows = math.max(cb, 1) + (above and 0 or ca),
+      above = above and ca or 0,
+    }
   end
   return out
 end
 
---- First changed line (1-based) in the target buffer.
+--- First changed line (1-based) in the buffer that has the change in it.
 function M.first_line(p)
-  local h = M.hunks(p)[1]
-  if not h then
-    return 1
-  end
-  return math.max(h[1], 1)
+  local first = M.chunks(p)[1]
+  return first and first.line or 1
 end
 
-function M.is_stale(p)
-  if not vim.api.nvim_buf_is_loaded(p.bufnr) then
-    return true
-  end
-  return not util.lines_equal(vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false), p.base_lines)
+--- True while the buffer has the text that the change was made for.
+function M.fits(p)
+  return vim.api.nvim_buf_is_loaded(p.bufnr) and util.lines_equal(vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false), p.base_lines)
 end
 
 --- Line `l` of the old text, as a line of the new text.
@@ -203,11 +205,11 @@ end
 --- @return boolean ok, string|nil note, boolean|nil written
 function M.apply(p)
   if not vim.api.nvim_buf_is_valid(p.bufnr) or not vim.api.nvim_buf_is_loaded(p.bufnr) then
-    return false, "the target buffer is gone; discard and continue to regenerate"
+    return false, "the target buffer is gone"
   end
   pcall(vim.cmd.checktime, p.bufnr)
-  if M.is_stale(p) then
-    return false, "stale: the buffer changed after this proposal was generated"
+  if not M.fits(p) then
+    return false, p.rel .. " changed since the change was made"
   end
   if not vim.bo[p.bufnr].modifiable or vim.bo[p.bufnr].readonly then
     return false, "the target buffer is not modifiable"

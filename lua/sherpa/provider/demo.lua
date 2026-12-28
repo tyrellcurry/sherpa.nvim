@@ -2,13 +2,34 @@
 --- It only ever proposes changes to sherpa_demo/greet.lua in the working directory.
 local FILE = "sherpa_demo/greet.lua"
 
+--- What a chat message is about. A real agent understands it, this only looks at a few words.
+--- @return string kind, string|nil feedback
+local function read_message(extra)
+  local text, can = extra.question, extra.types
+  if text:find("?", 1, true) then
+    return "ask"
+  elseif can.discard and (text:lower():find("discard", 1, true) or text:lower():find("drop", 1, true)) then
+    return "discard"
+  elseif can.discard == "change" then
+    return "revise", text
+  elseif can.discard == "plan" then
+    return "plan", text
+  elseif extra.interrupted and extra.interrupted.kind ~= "review" then
+    return extra.interrupted.kind, text
+  end
+  return "ask"
+end
+
 return function(request)
   local s = request.session
   local kind = request.kind
   local delay = 400
   local feedback = request.extra.feedback
-  if kind == "ask" and request.extra.revises == "change" and not request.extra.question:find("?", 1, true) then
-    kind, feedback = "revise", request.extra.question
+  if kind == "ask" then
+    kind, feedback = read_message(request.extra)
+  end
+  if kind == "discard" then
+    return { delay = delay, response = { type = "discard" } }
   end
 
   if kind == "plan" or kind == "replan" then
@@ -30,7 +51,7 @@ return function(request)
       delay = delay,
       response = {
         type = "plan",
-        summary = "Build a tiny greeting module in `" .. FILE .. "`.",
+        summary = "Build a tiny greeting module in `" .. FILE .. "`." .. (feedback and " Noted: " .. feedback or ""),
         steps = { { title = "Create greeting module", detail = "New file with greet, then farewell next to it" } },
       },
     }
@@ -38,7 +59,7 @@ return function(request)
 
   if kind == "step" or kind == "revise" then
     local bang = (s.decisions[1] and s.decisions[1].answer:find("Enthusiastic")) and "!" or ""
-    local note = kind == "revise" and "-- Revised as requested: " .. feedback:gsub("\n", " ") .. "\n" or ""
+    local note = feedback and "-- As requested: " .. feedback:gsub("\n", " ") .. "\n" or ""
     local n = #s.accepted
     if n == 0 then
       return {

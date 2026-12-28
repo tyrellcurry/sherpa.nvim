@@ -39,6 +39,17 @@ function M.truncate(s, max)
   return s:sub(1, max) .. " [truncated]"
 end
 
+--- The bytes of a file, or nil when it is not there.
+function M.read(path)
+  local fd = io.open(path, "rb")
+  if not fd then
+    return nil
+  end
+  local text = fd:read("*a")
+  fd:close()
+  return text
+end
+
 function M.realpath(path)
   return vim.fs.normalize(vim.uv.fs_realpath(path) or path)
 end
@@ -56,8 +67,9 @@ function M.fit(msg)
   return out
 end
 
---- Tell the user something that the sidebar or the EDIT badge also says. Without a
---- notification plugin it goes to the command line, so it is cut to fit there.
+--- Tell the user something that the sidebar or the badge of the change also says. Without a
+--- notification plugin it goes to the command line, so it is cut to fit there. A second one
+--- right after it would stop Neovim at a hit-enter prompt, so there is one per action.
 function M.notify(msg, level)
   if debug.getinfo(vim.notify, "S").source:find("vim/_", 1, true) then
     msg = M.fit(msg)
