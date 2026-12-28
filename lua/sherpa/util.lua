@@ -56,8 +56,8 @@ function M.fit(msg)
   return out
 end
 
---- Tell the user something that Comms has in full. Without a notification plugin it goes to
---- the command line, so it is cut to fit there.
+--- Tell the user something that the sidebar or the EDIT badge also says. Without a
+--- notification plugin it goes to the command line, so it is cut to fit there.
 function M.notify(msg, level)
   if debug.getinfo(vim.notify, "S").source:find("vim/_", 1, true) then
     msg = M.fit(msg)

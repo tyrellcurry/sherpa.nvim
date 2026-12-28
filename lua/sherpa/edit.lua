@@ -185,7 +185,7 @@ function M.enter(s)
     group = group,
     buffer = buf,
     callback = function()
-      vim.notify("Agent: nothing was written. Finish edit mode with " .. key() .. " first", vim.log.levels.WARN)
+      util.notify("Agent: nothing was written. Finish edit mode with " .. key() .. " first", vim.log.levels.WARN)
     end,
   })
   vim.api.nvim_create_autocmd({ "BufUnload", "BufWipeout" }, {

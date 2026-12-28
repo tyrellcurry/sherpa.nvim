@@ -518,7 +518,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 156 tests, isolated Neovim, no network, no agent
+make test                       # 157 tests, isolated Neovim, no network, no agent
 make test-vanilla               # only the check that Sherpa works as the only plugin
 make test FILTER=safety         # only tests whose name contains "safety"
 SPEC=sidebar make test          # only tests/sidebar_spec.lua
