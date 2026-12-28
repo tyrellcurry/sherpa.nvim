@@ -41,8 +41,11 @@ H.doc = {
   edits = { { search = "function M.add(a, b)\n", replace = "-- Adds two numbers.\nfunction M.add(a, b)\n" } },
 }
 
+H.pass = { type = "final_review", verdict = "pass", summary = "add works.", unverified = { "tests were not run" } }
+
 --- Configure the fake provider. `responses` maps request kind to a list consumed in
---- order (the last entry repeats) or to a function(request). Returns the call record.
+--- order (the last entry repeats) or to a function(request). The final review passes
+--- unless it is scripted. Returns the call record.
 function H.script(responses, opts)
   local calls = {}
   local idx = {}
@@ -54,7 +57,7 @@ function H.script(responses, opts)
         format = "fake",
         script = function(req)
           calls[#calls + 1] = { kind = req.kind, prompt = req.prompt, extra = req.extra }
-          local r = responses[req.kind]
+          local r = responses[req.kind] or (req.kind == "final" and { H.pass })
           if type(r) == "function" then
             return r(req)
           end

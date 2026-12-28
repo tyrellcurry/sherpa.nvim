@@ -83,6 +83,9 @@ for turn = 1, 10 do
     end
     accepted = accepted + 1
     start = snapshot()
+  elseif s.state == "held" and s.findings then
+    say("the final review found issues: " .. s.findings)
+    s:next()
   elseif s.state == "done" then
     break
   else
@@ -95,6 +98,10 @@ local text = table.concat(vim.fn.readfile(dir .. "/calc.lua"), "\n")
 say("--- calc.lua after the session\n" .. text)
 if s.state ~= "done" then
   fail("session did not reach done")
+end
+local last = s.plan.steps[#s.plan.steps]
+if last.title ~= "Final Review" or last.status ~= "done" or not table.concat(require("sherpa.panel").log_lines(), "\n"):find("Not verified: ", 1, true) then
+  fail("the final review is missing")
 end
 if accepted < 1 or not text:find("a + b", 1, true) then
   fail("the fix was not applied")

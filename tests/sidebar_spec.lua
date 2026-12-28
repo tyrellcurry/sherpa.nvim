@@ -31,7 +31,7 @@ local function row_of(text)
   error("no summary line: " .. text)
 end
 
-T.test("sidebar: full height split on the right, the Comms log on the top half", function()
+T.test("sidebar: full height split on the right, Comms on top and Status at the very bottom", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   local win = api.nvim_get_current_win()
@@ -46,7 +46,9 @@ T.test("sidebar: full height split on the right, the Comms log on the top half",
   T.ok(log[1] < plan[1], "and Status is below it")
   local log_h, plan_h = api.nvim_win_get_height(panel.log_win), api.nvim_win_get_height(panel.plan_win)
   T.eq(api.nvim_win_get_height(win), plan_h + log_h + 1, "the sidebar runs the full height")
-  T.eq(math.floor((log_h + plan_h) / 2), log_h, "the log gets half of it")
+  T.eq(#panel.plan_lines() + 1, plan_h, "Status is as high as its content and its title")
+  T.eq(api.nvim_win_get_position(win)[1] + api.nvim_win_get_height(win), plan[1] + plan_h, "and ends where the screen ends")
+  T.ok(log_h > 2 * plan_h, "the log gets all the rest")
   T.eq(require("sherpa.config").options.panel.width, api.nvim_win_get_width(panel.log_win))
   T.ok(api.nvim_win_get_width(win) > api.nvim_win_get_width(panel.log_win), "the code keeps more room")
   T.ok(vim.wo[panel.log_win].winbar:find(" Comms ", 1, true), "the log is titled Comms")
@@ -54,11 +56,13 @@ T.test("sidebar: full height split on the right, the Comms log on the top half",
 
   -- Top down: the live state in the title, the step, the planned tasks, the commands.
   local lines = panel.plan_lines()
-  T.ok(#lines <= plan_h - 1, "everything is visible")
   T.eq("─ Status  ■ waiting for you: review the change", status())
-  T.eq({ " Step 1 of 2", "", " Planned Tasks", " ▶ 1. Fix add", " ○ 2. Document add", "" }, vim.list_slice(lines, 1, 6))
-  T.eq(7, row_of(" Sherpa Commands"))
-  T.ok(lines[8]:find("accept", 1, true), "the commands are right under their heading")
+  T.eq(
+    { " Step 1 of 3", "", " Planned Tasks", " ▶ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "" },
+    vim.list_slice(lines, 1, 7)
+  )
+  T.eq(8, row_of(" Sherpa Commands"))
+  T.ok(lines[9]:find("accept", 1, true), "the commands are right under their heading")
   for _, gone in ipairs({ "Progress", "|||", "fix calc", "calc.lua", "Change under review", "waiting for you" }) do
     T.eq(nil, plan_text():find(gone, 1, true), "not in the section: " .. gone)
   end
@@ -85,7 +89,7 @@ T.test("sidebar: the bottom layout is still available", function()
   T.ok(api.nvim_win_get_position(panel.log_win)[1] > api.nvim_win_get_position(win)[1], "panel is below the editor")
   T.eq(api.nvim_win_get_position(panel.log_win)[1], api.nvim_win_get_position(panel.plan_win)[1])
   T.eq(require("sherpa.config").options.panel.height, api.nvim_win_get_height(panel.log_win))
-  T.ok(plan_text():find("Step 1 of 2", 1, true))
+  T.ok(plan_text():find("Step 1 of 3", 1, true))
   T.ok(status():find("Status  ■ waiting for you", 1, true))
   T.ok(row_of(" Planned Tasks") < row_of(" Sherpa Commands"))
 end)
@@ -117,7 +121,7 @@ end)
 T.test("tasks: the proposed plan is task 0 only while it waits for acceptance", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
-  local zero = " ○ 0. Proposed plan, waiting for user acceptance"
+  local zero = " ○ 0. Plan, waiting for your approval"
   local plan3 = { type = "plan", summary = "Longer.", steps = { { title = "Rename add" }, { title = "Add sub" }, { title = "Add mul" } } }
   H.script({
     plan = { H.plan, { delay = 60, response = H.plan } },
@@ -128,8 +132,8 @@ T.test("tasks: the proposed plan is task 0 only while it waits for acceptance", 
   sherpa.start("fix calc")
   T.eq(nil, plan_text():find("Planned Tasks", 1, true), "no heading without tasks")
   local s = H.idle()
-  local want = { "", " Planned Tasks", zero, " ○ 1. Fix add", " ○ 2. Document add", "", " Sherpa Commands" }
-  T.eq(want, vim.list_slice(panel.plan_lines(), 1, 7))
+  local want = { "", " Planned Tasks", zero, " ○ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "", " Sherpa Commands" }
+  T.eq(want, vim.list_slice(panel.plan_lines(), 1, 8))
   T.eq(nil, plan_text():find("Step ", 1, true), "no current step yet")
   s:ask("why?")
   T.ok(s.busy and plan_text():find(zero, 1, true), "a question leaves the plan up for acceptance")
@@ -142,29 +146,29 @@ T.test("tasks: the proposed plan is task 0 only while it waits for acceptance", 
   s:accept()
   T.eq(nil, plan_text():find("0. ", 1, true), "gone as soon as it is accepted")
   H.idle()
-  T.ok(plan_text():find(" Step 1 of 2", 1, true))
+  T.ok(plan_text():find(" Step 1 of 3", 1, true))
   T.ok(plan_text():find("▶ 1. Fix add", 1, true), "the current task is marked")
-  T.eq({ 0, 2 }, { panel.progress(s) }, "nothing is completed yet")
+  T.eq({ 0, 3 }, { panel.progress(s) }, "nothing is completed yet")
   s:discard()
-  T.eq({ 1, 2 }, { panel.current_step(s) }, "discarding stays on the step")
+  T.eq({ 1, 3 }, { panel.current_step(s) }, "discarding stays on the step")
   s:next()
   H.idle()
   s:accept()
-  T.eq({ 1, 2 }, { panel.progress(s) })
-  T.eq({ 2, 2 }, { panel.current_step(s) }, "accepting a completed step moves on to the next")
+  T.eq({ 1, 3 }, { panel.progress(s) })
+  T.eq({ 2, 3 }, { panel.current_step(s) }, "accepting a completed step moves on to the next")
   H.idle()
 
   s:replan("more steps")
   H.idle()
-  want = { "", " Planned Tasks", zero, " ✓ 1. Fix add", " ○ 2. Rename add", " ○ 3. Add sub", " ○ 4. Add mul" }
-  T.eq(want, vim.list_slice(panel.plan_lines(), 1, 7), "a revised plan keeps what is done")
+  want = { "", " Planned Tasks", zero, " ✓ 1. Fix add", " ○ 2. Rename add", " ○ 3. Add sub", " ○ 4. Add mul", " ○ 5. Final Review" }
+  T.eq(want, vim.list_slice(panel.plan_lines(), 1, 8), "a revised plan keeps what is done")
   for _ = 1, 3 do
     s:accept()
     H.idle()
   end
   T.eq("done", s.state)
   T.eq("─ Status  ■ done", status())
-  T.ok(plan_text():find("All 4 steps done", 1, true))
+  T.ok(plan_text():find("All 5 steps done", 1, true))
   T.eq(nil, plan_text():find("0. ", 1, true))
 end)
 
@@ -188,15 +192,15 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
   T.ok(plan_h > log_h, "the tasks get more room while they are reviewed")
   T.ok(log_h >= math.floor((plan_h + log_h) / 3), "and the log keeps a third")
   T.eq(1, row_of(" Sherpa Commands"), "a list that has to scroll goes below the commands")
-  row_of(" Planned Tasks  (30, scroll to see all)")
+  row_of(" Planned Tasks  (31, scroll to see all)")
   resize(24)
   local text = plan_text():gsub("%s+", " ")
-  T.ok(text:find("○ 0. Proposed plan, waiting for user acceptance", 1, true), "task 0 wraps instead of being cut")
+  T.ok(text:find("○ 0. Plan, waiting for your approval", 1, true), "task 0 wraps instead of being cut")
   resize(56)
   s:accept()
   H.idle()
   plan_h, log_h = api.nvim_win_get_height(panel.plan_win), api.nvim_win_get_height(panel.log_win)
-  T.eq(math.floor((plan_h + log_h) / 2), log_h, "back to halves after that")
+  T.ok(log_h >= math.floor((plan_h + log_h) / 2), "the log keeps at least half after that")
   T.ok(#panel.plan_lines() <= plan_h - 1, "and everything is visible")
   T.ok(plan_text():find("… 8 earlier", 1, true) and plan_text():find("▶ 10. Task title 10", 1, true))
   T.ok(plan_text():find("… %d+ more"))
@@ -208,8 +212,8 @@ T.test("progress: a step that is not complete yet does not count", function()
   part.step_complete = false
   local s = H.to_change({ plan = { H.plan }, step = { part, H.doc } })
   s:accept()
-  T.eq({ 0, 2 }, { panel.progress(s) })
-  T.eq({ 1, 2 }, { panel.current_step(s) })
+  T.eq({ 0, 3 }, { panel.progress(s) })
+  T.eq({ 1, 3 }, { panel.current_step(s) })
   T.ok(plan_text():find("▶ 1. Fix add", 1, true))
   H.idle()
 end)
@@ -232,7 +236,7 @@ T.test("sidebar: resizing and narrow widths keep the summary inside the window",
     end
     T.ok(vim.fn.strdisplaywidth(status()) <= width, "the title fits at width " .. width)
     T.ok(status():find("Status", 1, true), "and still says what it is")
-    T.eq(math.floor(room / 2), api.nvim_win_get_height(panel.log_win), "the log keeps half at width " .. width)
+    T.ok(api.nvim_win_get_height(panel.log_win) >= math.floor(room / 2), "the log keeps at least half at width " .. width)
     T.ok(#panel.plan_lines() <= api.nvim_win_get_height(panel.plan_win) - 1, "nothing is cut off at width " .. width)
   end
   T.ok(plan_text():find("… %d+ more"), "a long plan is summarised around the current step")
@@ -315,7 +319,6 @@ T.test("activity: full history scrolls, updates keep the reader's place", functi
   local total = api.nvim_buf_line_count(panel.log_buf)
   T.eq(total, api.nvim_win_get_cursor(panel.log_win)[1], "an unfocused log follows new output")
   T.eq(true, vim.wo[panel.log_win].wrap, "long replies wrap")
-  T.eq(true, vim.wo[panel.log_win].breakindent)
   T.ok(H.log():find("reply line 1 ", 1, true) and H.log():find("reply line 60 ", 1, true), "nothing is cut from the history")
 
   sherpa.activity()
@@ -325,20 +328,20 @@ T.test("activity: full history scrolls, updates keep the reader's place", functi
   vim.cmd("normal! zt")
   local view = vim.fn.winsaveview()
   s:log("agent", "something new")
-  s:log("system", "Paused.")
+  s:log("warn", "careful")
   s:refresh()
   local now = vim.fn.winsaveview()
   T.eq({ view.lnum, view.topline }, { now.lnum, now.topline }, "new output does not move a reader who scrolled back")
   T.eq(true, panel.unseen)
   T.ok(vim.wo[panel.log_win].winbar:find("new below (G)", 1, true), "but they are told there is more")
 
-  -- A height change puts the halves back without moving the reader or the focus.
+  -- A height change puts the split back without moving the reader or the focus.
   local log_h = api.nvim_win_get_height(panel.log_win)
   vim.cmd("doautocmd CursorMoved")
   api.nvim_win_set_height(panel.log_win, 4)
   T.ok(api.nvim_win_get_height(panel.log_win) ~= log_h)
   vim.cmd("doautocmd WinResized")
-  T.eq(log_h, api.nvim_win_get_height(panel.log_win), "the log is back to half")
+  T.eq(log_h, api.nvim_win_get_height(panel.log_win), "the log is back to its height")
   now = vim.fn.winsaveview()
   T.eq({ view.lnum, view.topline }, { now.lnum, now.topline }, "resizing keeps the reader's place")
   T.eq(panel.log_win, api.nvim_get_current_win(), "and the focus")
@@ -377,7 +380,7 @@ T.test("activity: step headers, spacing and dividers", function()
       rules[m[2] + 1] = true
     end
   end
-  for _, header in ipairs({ "Step 1/2  Fix add", "Step 2/2  Document add" }) do
+  for _, header in ipairs({ "Step 1/3  Fix add", "Step 2/3  Document add" }) do
     local i = at(header)
     T.eq("", lines[i - 1], "blank line above " .. header)
     T.ok(rules[i + 1], "a divider under " .. header)
@@ -385,8 +388,7 @@ T.test("activity: step headers, spacing and dividers", function()
   end
   T.eq({ "", "You" }, { lines[at("  why?") - 2], lines[at("  why?") - 1] }, "questions are set apart under the speaker")
   T.eq({ "", "Agent" }, { lines[at("  because") - 2], lines[at("  because") - 1] }, "and so are answers")
-  local proposed = at("  Plan proposed: Fix add and document it.")
-  T.eq("  Review the plan, then accept it or ask for a revision.", lines[proposed + 1], "the summary and the prompt are kept")
+  at("  Plan proposed: Fix add and document it.")
   T.eq(nil, H.log():find("1. Fix add", 1, true), "the tasks are only listed under Planned Tasks")
 end)
 
@@ -399,8 +401,8 @@ T.test("activity: a plan is an ordinary message, without a header or a divider",
   H.idle()
   s:replan("other order")
   H.idle()
-  local plan = { "", "Agent", "  Plan proposed: Fix add and document it.", "  Review the plan, then accept it or ask for a revision." }
-  local want = { "You", "  Goal: fix calc", "", "Agent", "  Got it. Working on a plan for the calc fix." }
+  local plan = { "", "Agent", "  Plan proposed: Fix add and document it." }
+  local want = { "You", "  Goal: fix calc", "", "Agent", "  Got it. Planning how to fix calc." }
   vim.list_extend(want, plan)
   vim.list_extend(want, { "", "You", "  Revise the plan: shorter" })
   vim.list_extend(want, plan)

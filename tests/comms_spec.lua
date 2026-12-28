@@ -1,0 +1,445 @@
+local H = require("helpers")
+local sherpa = require("sherpa")
+local panel = require("sherpa.panel")
+local wrap = require("sherpa.wrap")
+local api = vim.api
+
+--- A screen that headless Neovim really draws.
+local function screen(lines)
+  vim.o.columns, vim.o.lines = 80, lines or 24
+  vim.cmd("silent tabnew | silent tabonly")
+end
+
+local function resize(width)
+  api.nvim_win_set_width(panel.log_win, width)
+  vim.cmd("doautocmd WinResized")
+end
+
+--- The text rows of the log window as they are drawn, as lists of { char, attr }.
+local function cells()
+  vim.cmd("redraw!")
+  local info = vim.fn.getwininfo(panel.log_win)[1]
+  local rows = {}
+  for row = info.winrow + info.winbar, info.winrow + info.winbar + info.height - 1 do
+    local r = {}
+    for col = info.wincol + 1, info.wincol + info.width - 1 do
+      r[#r + 1] = { vim.fn.screenstring(row, col), vim.fn.screenattr(row, col) }
+    end
+    rows[#rows + 1] = r
+  end
+  return rows
+end
+
+local function text_of(row)
+  local out = {}
+  for _, c in ipairs(row) do
+    out[#out + 1] = c[1]
+  end
+  return (table.concat(out):gsub("%s+$", ""))
+end
+
+local function drawn()
+  return vim.tbl_map(text_of, cells())
+end
+
+local function dots()
+  return api.nvim_buf_get_extmarks(panel.log_buf, panel.loading_ns, 0, -1, { details = true })
+end
+
+local function is_dots(row)
+  return row:gsub("•", "·") == "  · · ·"
+end
+
+-- Wrapping ---------------------------------------------------------------------------
+
+T.test("wrap: rows fit, cover the whole line and break at good places", function()
+  local function rows(line, width, indent)
+    return vim.tbl_map(function(r)
+      return line:sub(r[1] + 1, r[2])
+    end, wrap.rows(line, width, indent or 0, 8))
+  end
+  T.eq({ "short" }, rows("short", 10))
+  T.eq({ "" }, rows("", 10))
+  T.eq({ "in src/", "apps/x.tsx" }, rows("in src/apps/x.tsx", 10), "a word that is too long starts on the same row")
+  T.eq({ "edit in ", "src/a.tsx ", "now" }, rows("edit in src/a.tsx now", 11), "a path that fits stays whole")
+  T.eq({ "abcdefghij", "klm" }, rows("abcdefghijklm", 10))
+  T.eq({ "foo_", "barbazqux" }, rows("foo_barbazqux", 10))
+  for _, line in ipairs({
+    "  größe/名前/バナー/とても長いパス.tsx ends ✓ here, with 名前名前名前名前名前名前 and more",
+    "\tif x then\treturn 'a long string that wraps'\tend",
+    string.rep("x", 90),
+    "    " .. string.rep("word ", 30),
+    "a" .. string.rep(" ", 40) .. "b",
+  }) do
+    for width = 11, 60, 7 do
+      for _, indent in ipairs({ 0, 3 }) do
+        local at, col = 0, 0
+        for i, r in ipairs(wrap.rows(line, width, indent, 8)) do
+          T.eq(at, r[1], "no gap and no overlap")
+          at = r[2]
+          local used = i == 1 and 0 or indent
+          for _, c in ipairs(vim.fn.split(line:sub(r[1] + 1, r[2]), "\\zs")) do
+            used = used + (c == "\t" and 8 - (col + used) % 8 or vim.fn.strdisplaywidth(c))
+          end
+          T.ok(used <= width, string.format("row %d of %q is %d wide at %d", i, line, used, width))
+          col = col + width
+        end
+        T.eq(#line, at)
+      end
+    end
+  end
+end)
+
+local SAMPLES = {
+  "The uncommitted edit in `src/apps/workspace/insights/Insights.tsx` already renders `InsightsCdnMigrationMessage` after `InsightsViewHeading` and before the `Outlet`.",
+  "`größe/名前/バナー/とても長いパス/コンポーネント/移行.tsx` keeps ` npm run test -- --watch insights banner ` green",
+  "1. Run `pnpm --filter workspace exec vitest run src/apps/workspace/insights/Insights.test.tsx` once",
+  "```tsx\nexport function InsightsCdnMigrationMessage({ dismissible, onDismiss }: Props) {\n    if (!visible) return null; // größe 名前\n\n\treturn <Banner />;   \n}\n```",
+}
+
+T.test("markup: on screen only code text is filled, at every width", function()
+  sherpa.setup({ mappings = false }) -- defines the colors
+  for _, width in ipairs({ 24, 28, 33, 40 }) do
+    screen()
+    panel.width = width
+    panel.reset()
+    panel.open()
+    for _, sample in ipairs(SAMPLES) do
+      panel.reset()
+      panel.log("agent", sample)
+      -- The attributes of the fill, read where a mark says that code starts.
+      local fill, want = {}, {}
+      vim.cmd("redraw!")
+      for _, m in ipairs(api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
+        if (m[4].hl_group or ""):find("^SherpaCode") then
+          local code = api.nvim_buf_get_text(panel.log_buf, m[2], m[3], m[2], m[4].end_col, {})[1]
+          want[#want + 1] = code
+          -- At a break the position is that of the blanks before the text.
+          local pos = vim.fn.screenpos(panel.log_win, m[2] + 1, m[3] + 1)
+          if vim.fn.screenstring(pos.row, pos.col) == vim.fn.strcharpart(code, 0, 1) then
+            fill[vim.fn.screenattr(pos.row, pos.col)] = true
+          end
+        end
+      end
+      local seen = {}
+      for _, row in ipairs(cells()) do
+        local run
+        for i = 1, #row + 1 do
+          if row[i] and fill[row[i][2]] then
+            run = (run or "") .. row[i][1]
+          elseif run then
+            T.eq(vim.trim(run), run, string.format("blank cells are filled at width %d:\n%s", width, table.concat(drawn(), "\n")))
+            seen[#seen + 1] = run
+            run = nil
+          end
+        end
+      end
+      T.ok(#seen > 0, "something is filled")
+      T.eq(want, seen, "and all of the code is, at width " .. width)
+    end
+    panel.close()
+  end
+end)
+
+T.test("markup: a wrapped path is one piece of text, and wraps again on a resize", function()
+  screen()
+  panel.width = 40
+  panel.reset()
+  panel.open()
+  panel.log("agent", SAMPLES[1])
+  local line = "  " .. SAMPLES[1]:gsub("`", "")
+  T.eq({ "Agent", line }, panel.log_lines(), "one buffer line")
+  local function rows()
+    return vim.tbl_filter(function(r)
+      return r ~= ""
+    end, vim.list_slice(drawn(), 2))
+  end
+  local wide = rows()
+  resize(28)
+  local narrow = rows()
+  T.ok(#narrow > #wide, "more rows when it is narrower")
+  for _, r in ipairs(narrow) do
+    T.ok(r:find("^  %S"), "every row is indented the same: " .. r)
+  end
+  local function squash(rs)
+    return (table.concat(rs):gsub("%s", ""))
+  end
+  T.eq(squash(wide), squash(narrow), "with the same text")
+  resize(40)
+  T.eq(wide, rows(), "nothing is left over from the narrow layout")
+  api.nvim_win_call(panel.log_win, function()
+    vim.fn.setreg("a", "")
+    vim.cmd('silent 2normal! "ayy')
+  end)
+  T.eq(line .. "\n", vim.fn.getreg("a"), "a yank has no breaks or blanks in it")
+end)
+
+-- Loading indicator --------------------------------------------------------------------
+
+T.test("loading: dots under the latest message, animated, and never in the text", function()
+  H.fixture()
+  screen()
+  H.script({ plan = { { delay = 900, response = H.plan } } })
+  sherpa.start("fix calc")
+  local s = H.session()
+  local lines = panel.log_lines()
+  T.eq("  Got it. Planning how to fix calc.", lines[#lines])
+  T.eq(1, #dots())
+  T.eq(#lines - 1, dots()[1][2], "on the last line")
+  local rows = drawn()
+  T.ok(rows[#lines]:find("Planning how to fix calc", 1, true), "the acknowledgement comes first")
+  T.eq("", rows[#lines + 1])
+  T.ok(is_dots(rows[#lines + 2]), "then the dots: " .. rows[#lines + 2])
+  local first, frames = rows[#lines + 2], {}
+  T.wait(function()
+    local now = drawn()[#lines + 2]
+    frames[now] = true
+    return vim.tbl_count(frames) == 3
+  end, "three frames, starting from " .. first)
+  T.eq(lines, panel.log_lines(), "no frame is added to the history")
+  T.eq(1, #dots(), "one mark for all of them")
+  s:log("agent", "On the way.")
+  T.eq(#panel.log_lines() - 1, dots()[1][2], "they move down with a new message")
+  H.idle()
+  T.eq(0, #dots())
+  T.eq(nil, panel.timer)
+  for _, r in ipairs(drawn()) do
+    T.ok(not is_dots(r), "nothing is left on screen")
+  end
+end)
+
+T.test("loading: gone however the turn ends", function()
+  local function start(plan)
+    H.fixture()
+    H.script({ plan = { plan }, step = { H.fix }, ask = { { hang = true } } })
+    sherpa.start("fix calc")
+    return H.session()
+  end
+  local function gone(how)
+    T.eq({ 0, nil, nil }, { #dots(), panel.timer, panel.loading }, how)
+    local n = #panel.log_lines()
+    vim.wait(350)
+    T.eq({ 0, n }, { #dots(), #panel.log_lines() }, how .. ": and it stays away")
+  end
+  for how, plan in pairs({
+    done = { delay = 20, response = H.plan },
+    error = { delay = 20, error = "overloaded" },
+    ["bad reply"] = { delay = 20, response = "no json" },
+  }) do
+    start(plan)
+    T.eq(1, #dots(), how)
+    H.idle()
+    gone(how)
+    H.session():stop()
+  end
+  for _, how in ipairs({ "cancel", "stop" }) do
+    local s = start({ hang = true })
+    T.eq(1, #dots(), how)
+    s[how](s)
+    gone(how)
+    s:stop()
+  end
+  for _, mode in ipairs({ "keep", "nuke" }) do
+    local s = start({ delay = 20, response = H.plan })
+    H.idle()
+    s:ask("why?")
+    T.eq(1, #dots(), mode)
+    s:exit(mode)
+    gone(mode)
+  end
+  -- A provider that cannot even start, and a sidebar that is hidden meanwhile.
+  H.fixture()
+  H.script({ plan = { H.plan } })
+  local run = require("sherpa.provider").run
+  require("sherpa.provider").run = function()
+    error("broken cmd")
+  end
+  sherpa.start("fix calc")
+  require("sherpa.provider").run = run
+  T.eq("held", H.session().state)
+  T.ok(H.log():find("the agent could not be started: .*broken cmd"))
+  gone("a provider that throws")
+  H.session():stop()
+  start({ delay = 400, response = H.plan })
+  sherpa.panel()
+  vim.wait(320)
+  sherpa.panel()
+  T.eq(1, #dots(), "it is still there when the sidebar comes back")
+  H.idle()
+  gone("hidden in between")
+end)
+
+T.test("loading: stays in view at the end, and never moves a reader who scrolled back", function()
+  H.fixture()
+  screen()
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix }, ask = { { delay = 700, response = { type = "answer", text = "because" } } } })
+  for i = 1, 30 do
+    s:log("agent", "message " .. i .. " that is long enough to wrap in a narrow sidebar")
+  end
+  s:ask("why?")
+  local function last_row()
+    local rows = vim.tbl_filter(function(r)
+      return r ~= ""
+    end, drawn())
+    return rows[#rows]
+  end
+  T.ok(is_dots(last_row()), "a full log is scrolled up for it: " .. last_row())
+  resize(30)
+  T.ok(is_dots(last_row()), "also after a resize")
+  H.idle()
+  T.eq("  because", last_row())
+
+  api.nvim_set_current_win(panel.log_win)
+  vim.cmd("normal! gg10jzt")
+  vim.cmd("doautocmd CursorMoved")
+  local view, before = vim.fn.winsaveview(), drawn()
+  s:ask("sure?")
+  local function same(when)
+    local now = vim.fn.winsaveview()
+    T.eq({ view.lnum, view.topline }, { now.lnum, now.topline }, when)
+  end
+  same("when it appears")
+  vim.wait(400)
+  same("while it moves")
+  local shown = drawn()
+  T.eq(vim.list_slice(before, 1, 5), vim.list_slice(shown, 1, 5))
+  for _, r in ipairs(shown) do
+    T.ok(not is_dots(r), "it is below what the reader sees")
+  end
+  H.idle()
+  same("when it goes away")
+end)
+
+-- Outcomes -----------------------------------------------------------------------------
+
+local function count(text)
+  return select(2, H.log():gsub(vim.pesc(text), ""))
+end
+
+T.test("outcomes: one short message per action, proposed and applied told apart", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local s = H.to_change({
+    plan = { H.plan },
+    step = { H.fix, H.doc },
+    revise = { H.fix },
+    review = { { type = "review", verdict = "approve", feedback = "Fine." } },
+    ask = { { delay = 200, response = { type = "answer", text = "because" } } },
+  })
+  s:revise("again")
+  H.idle()
+  s:edit()
+  s:edit()
+  s:edit()
+  api.nvim_buf_set_lines(0, 3, 4, false, { "  return b + a" })
+  s:edit()
+  H.idle()
+  s:ask("why?")
+  s:cancel()
+  s:accept()
+  H.idle()
+  s:discard()
+  s:next()
+  H.idle()
+  s:accept()
+  H.idle()
+  T.eq("done", s.state)
+  for _, text in ipairs({
+    "Plan proposed: Fix add and document it.",
+    "Plan accepted. Starting step 1 of 3: Fix add.",
+    "Proposed, not applied yet: Fix add (calc.lua:4)",
+    "Revised proposal, not applied yet: Fix add (calc.lua:4)",
+    "No changes to the proposal. It is not applied yet.",
+    "Review of your edit (approve), not applied yet: Fine.",
+    "Cancelled while answering your question. Nothing new was applied.",
+    "Applied and saved: Fix add (calc.lua)",
+    "Discarded, not applied: Document add",
+    "Applied and saved: Document add (calc.lua)",
+    "Final Review passed: add works.",
+    "2 changes applied in 1 file.",
+  }) do
+    T.eq(1, count(text), text)
+  end
+  T.eq(1, count("Step 1/3"), "one header per task, also after a revision")
+  T.eq(1, count("Step 2/3"), "and after a discard")
+  -- Guidance belongs to Status: nothing in Comms is drawn in the hint color.
+  for _, m in ipairs(api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
+    T.ok(m[4].hl_group ~= "SherpaHint" and m[4].line_hl_group ~= "SherpaHint", "no gray text")
+  end
+  for _, gone in ipairs({ "then accept it", "You decide", "Continue to", "toggle edit", "waiting for your review" }) do
+    T.eq(0, count(gone), gone)
+  end
+end)
+
+T.test("outcomes: what the agent said along the way is not said twice", function()
+  H.fixture()
+  local answer = { messages = { "It subtracts.", "It subtracts." }, response = { type = "answer", text = "It  subtracts." } }
+  local plan = { messages = { H.plan.summary }, response = H.plan }
+  local s = H.to_change({ plan = { plan }, step = { { messages = { "add subtracted" }, response = H.fix } }, ask = { answer, answer } })
+  T.eq({ 1, 1 }, { count(H.plan.summary), count("Plan proposed.") })
+  T.eq(1, count("add subtracted"))
+  s:ask("why?")
+  H.idle()
+  T.eq(1, count("It subtracts."))
+  s:ask("really?")
+  H.idle()
+  T.eq(2, count("It subtracts."), "but every question gets its answer")
+end)
+
+T.test("outcomes: a decision is one message with its options, and guidance is in Status", function()
+  H.fixture()
+  vim.g.mapleader = " "
+  local decision = { type = "decision", question = "Style?", options = { { label = "A", detail = "plain" }, { label = "B" } } }
+  local s = H.to_change({ plan = { H.plan }, step = { decision, { error = "boom" }, H.fix } }, { mappings = { prefix = "<leader>a" } })
+  T.ok(H.log():find("  I need a decision before going on: Style?\n  1. A: plain\n  2. B", 1, true))
+  s:decide(1)
+  H.idle()
+  local function status()
+    return H.title(panel.plan_win) .. "\n" .. table.concat(panel.plan_lines(), "\n")
+  end
+  T.ok(status():find("paused: continue or replan", 1, true) and status():find("<leader>aa continue", 1, true))
+  s:next()
+  H.idle()
+  s:edit()
+  T.ok(status():find("Nothing is saved or applied yet", 1, true) and status():find("finish and review", 1, true))
+  s:edit()
+end)
+
+T.test("sidebar: Status stays at the bottom, as high as its content, in every state", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local win = api.nvim_get_current_win()
+  local function anchored(when)
+    local plan, log = panel.plan_win, panel.log_win
+    local bottom = api.nvim_win_get_position(win)[1] + api.nvim_win_get_height(win)
+    T.eq(bottom, api.nvim_win_get_position(plan)[1] + api.nvim_win_get_height(plan), when .. ": at the bottom")
+    T.eq(#panel.plan_lines() + 1, api.nvim_win_get_height(plan), when .. ": no blank rows")
+    T.ok(panel.plan_lines()[#panel.plan_lines()] ~= "", when .. ": ends with the commands")
+    T.eq(1, vim.fn.line("w0", plan), when .. ": from its first row")
+    T.ok(api.nvim_win_get_height(log) > api.nvim_win_get_height(plan), when .. ": Comms is the larger one")
+  end
+  H.script({ plan = { { delay = 30, response = H.plan } }, step = { { delay = 30, response = H.fix }, { error = "boom" } } })
+  sherpa.start("fix calc")
+  local s = H.session()
+  anchored("planning")
+  H.idle()
+  anchored("plan review")
+  for _, width in ipairs({ 24, 33, 70 }) do
+    resize(width)
+    anchored("width " .. width)
+  end
+  s:accept()
+  anchored("working")
+  H.idle()
+  api.nvim_set_current_win(panel.plan_win)
+  vim.cmd("normal! G")
+  s:edit()
+  anchored("edit mode")
+  s:edit()
+  s:accept()
+  H.idle()
+  anchored("paused")
+  vim.o.lines = 34
+  vim.cmd("doautocmd WinResized")
+  anchored("a smaller terminal")
+end)

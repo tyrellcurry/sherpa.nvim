@@ -68,7 +68,7 @@ T.test("nav: open the file of a change from the log and jump back", function()
   H.to_change({ plan = { H.plan }, step = { H.fix } }, { follow = false })
   local row
   for i, l in ipairs(panel.log_lines()) do
-    if l:find("calc.lua:4 is waiting for your review", 1, true) then
+    if l:find("not applied yet: Fix add (calc.lua:4)", 1, true) then
       row = i
     end
   end
@@ -189,6 +189,7 @@ T.test("demo: the built-in fake script runs a whole session", function()
   H.idle()
   sherpa.ask("what next?")
   H.idle()
+  T.eq({ 1, 2 }, { panel.current_step(s) }, "the task takes a second change")
   s:accept()
   H.idle()
   T.eq("done", s.state)

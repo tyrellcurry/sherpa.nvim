@@ -64,7 +64,7 @@ T.test("safety: unsaved changes are kept and never written by accept", function(
   T.eq("-- unsaved note", lines[#lines], "unsaved work is preserved")
   T.eq(true, vim.bo[buf].modified, "buffer is left for the user to save")
   T.eq("  return a - b", H.read(dir .. "/calc.lua")[4], "disk was not written")
-  T.ok(H.log():find("not written because it had unsaved changes", 1, true))
+  T.ok(H.log():find("Applied to the buffer, not saved: Fix add (calc.lua)\n  The buffer already had unsaved changes.", 1, true))
 end)
 
 T.test("safety: accept is one undo step", function()

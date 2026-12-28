@@ -46,7 +46,7 @@ T.test("flow: plan, one change at a time, explicit accept, progress, done", func
   H.idle()
   T.eq("done", s.state)
   T.eq("-- Adds two numbers.", H.read(dir .. "/calc.lua")[3])
-  T.ok(table.concat(panel.plan_lines(), "\n"):find("All 2 steps done", 1, true))
+  T.ok(table.concat(panel.plan_lines(), "\n"):find("All 3 steps done", 1, true))
   T.eq(4, #calls)
 end)
 
@@ -153,7 +153,7 @@ T.test("revise: plan can be revised before it is accepted", function()
   s:revise("skip the docs")
   H.idle()
   T.eq("plan_review", s.state)
-  T.eq(1, #s.plan.steps)
+  T.eq(2, #s.plan.steps, "the fix and the final review")
   T.ok(calls[2].prompt:find("skip the docs", 1, true))
 end)
 
@@ -177,8 +177,12 @@ T.test("discard and replan: nothing applied, done steps kept", function()
   s:replan("docs are not needed, rename instead")
   H.idle()
   T.eq("plan_review", s.state)
-  T.eq({ "Fix add", "Rename add" }, { s.plan.steps[1].title, s.plan.steps[2].title })
-  T.eq({ "done", "pending" }, { s.plan.steps[1].status, s.plan.steps[2].status })
+  T.eq({ "Fix add", "Rename add", "Final Review" }, vim.tbl_map(function(st)
+    return st.title
+  end, s.plan.steps))
+  T.eq({ "done", "pending", "pending" }, vim.tbl_map(function(st)
+    return st.status
+  end, s.plan.steps))
   local p = calls[#calls].prompt
   T.ok(p:find("docs are not needed, rename instead", 1, true))
   T.ok(p:find("Discarded the proposal 'Document add'", 1, true), "discard is part of the shared context")

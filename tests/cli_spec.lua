@@ -138,7 +138,7 @@ T.test("cli: tool calls are dropped by event type, for every provider", function
       "  Goal: Fix M.add",
       "",
       "Agent",
-      "  Got it. Working on a plan for the M.add fix.",
+      "  Got it. Planning how to fix M.add.",
       "",
       "Agent",
       "  Read M.add in calc.lua:4 closely: it subtracts.",
@@ -146,7 +146,6 @@ T.test("cli: tool calls are dropped by event type, for every provider", function
       "",
       "Agent",
       "  Plan proposed: Fix M.add in calc.lua.",
-      "  Review the plan, then accept it or ask for a revision.",
     }, require("sherpa.panel").log_lines(), format)
     T.eq({ { role = "agent", text = "Read `M.add` in calc.lua:4 closely: it subtracts.\nIs that on purpose?" } }, s.transcript)
     s:stop()

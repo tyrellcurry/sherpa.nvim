@@ -5,20 +5,23 @@ local dialogue = require("sherpa.dialogue")
 T.test("dialogue: a goal is acknowledged with a short phrase of its own", function()
   local plain = "Got it. Working on a plan."
   for goal, phrase in pairs({
-    ["Move the migration banner"] = "for the migration banner move",
-    ["move the migration banner to the top of the dashboard, above the nav"] = "for the migration banner move",
-    ["Please fix the bug in calc.lua so that M.add returns the sum."] = "for the bug fix",
-    ["Can you rename our config module?"] = "for the config module rename",
-    ["Remove unused code"] = "for the unused code removal",
-    ["I'd like to add a dark mode toggle to settings"] = "for the dark mode toggle",
-    ["Add unit tests for the parser"] = "for the unit tests",
-    ["Add support for dark mode"] = "to support dark mode",
-    ["Fix the failing tests"] = "to fix the failing tests",
-    ["Clean up our old migrations"] = "to clean up the old migrations",
-    ["Hide tool chatter from the log"] = "to hide tool chatter",
-    ["Update calc.lua\n\nKeep the public API."] = "for the calc.lua update",
+    ["Move the migration banner"] = "move the migration banner",
+    ["move the migration banner to the top of the dashboard, above the nav"] = "move the migration banner",
+    ["Move the migration banner found in Insights below the heading"] = "move the migration banner",
+    ["Fix the tests failing on CI"] = "fix the tests",
+    ["Improve error handling in the parser"] = "improve error handling",
+    ["Please fix the bug in calc.lua so that M.add returns the sum."] = "fix the bug",
+    ["Can you rename our config module?"] = "rename the config module",
+    ["Remove unused code"] = "remove unused code",
+    ["I'd like to add a dark mode toggle to settings"] = "add a dark mode toggle",
+    ["Add unit tests for the parser"] = "add unit tests",
+    ["Add support for dark mode"] = "support dark mode",
+    ["Fix the failing tests"] = "fix the failing tests",
+    ["Clean up our old migrations"] = "clean up the old migrations",
+    ["Hide tool chatter from the log"] = "hide tool chatter",
+    ["Update calc.lua\n\nKeep the public API."] = "update calc.lua",
   }) do
-    T.eq("Got it. Working on a plan " .. phrase .. ".", dialogue.acknowledge(goal), goal)
+    T.eq("Got it. Planning how to " .. phrase .. ".", dialogue.acknowledge(goal), goal)
   end
   for _, goal in ipairs({
     "teach Sherpa to add",
@@ -26,6 +29,7 @@ T.test("dialogue: a goal is acknowledged with a short phrase of its own", functi
     "Why is the banner late?",
     "Fix it",
     "Fix everything",
+    "Move the banner displayed in Insights",
     "Refactor",
     "Migrate to TypeScript",
     "Move the old, ugly banner",
@@ -86,7 +90,7 @@ T.test("dialogue: one acknowledgement per goal, at once, and only for the user",
     ask = { { type = "answer", text = "sure" } },
   })
   sherpa.start(goal)
-  local ack = "Got it. Working on a plan for the migration banner move."
+  local ack = "Got it. Planning how to move the migration banner."
   T.eq({
     "You",
     "  Goal: Move the migration banner to the top of the dashboard.",
@@ -138,8 +142,7 @@ T.test("dialogue: messages stay, and later turns know them", function()
     "Plan proposed: Fix add and document it.",
     "I need a decision before going on: Integer or float?",
     "Decision: Integer",
-    "Proposed change for step 1: Fix add",
-    "calc.lua:4 is waiting for your review.",
+    "Proposed, not applied yet: Fix add (calc.lua:4)",
   }) do
     T.eq(1, count(text), text)
   end
@@ -150,16 +153,16 @@ end)
 
 local panel = require("sherpa.panel")
 
---- The log as { text, block }, and the highlighted code spans as text.
+--- The log lines, and the text that is filled as fenced code and as inline code.
 local function drawn()
   local lines, blocks, spans = panel.log_lines(), {}, {}
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
-    if m[4].line_hl_group == "SherpaCodeBlock" then
-      blocks[#blocks + 1] = lines[m[2] + 1]
-    elseif m[4].hl_group == "SherpaCode" then
+    local into = ({ SherpaCodeBlock = blocks, SherpaCode = spans })[m[4].hl_group]
+    if into then
       T.eq(m[2], m[4].end_row)
-      spans[#spans + 1] = lines[m[2] + 1]:sub(m[3] + 1, m[4].end_col)
+      into[#into + 1] = lines[m[2] + 1]:sub(m[3] + 1, m[4].end_col)
     end
+    T.ok(not (m[4].line_hl_group or ""):find("Code"), "the fill never takes a whole row")
   end
   return lines, blocks, spans
 end
@@ -214,7 +217,7 @@ T.test("markup: fenced code keeps its text and indentation", function()
     "  \tend",
     "  Then run it.",
   }, lines)
-  T.eq({ unpack(lines, 3, 6) }, blocks, "every line of it is a block, the empty one too")
+  T.eq({ "function M.add(a, b)", "return a + b -- `sum` größe", "end" }, blocks, "only the text, not its indentation or empty lines")
   T.eq({ "M.add" }, spans, "backticks in it are literal")
 
   lines, blocks = draw("agent", "1. Do:\n   ```\n   if x:\n     y\n   ```\n````\n```\nnested\n```\n````")
@@ -234,12 +237,9 @@ T.test("markup: what the user typed and errors are shown as they are", function(
   end
 end)
 
-T.test("markup: a long path wraps as code, and the agent gets the raw text", function()
+T.test("markup: later turns get the raw text", function()
   H.fixture()
-  vim.o.columns = 80 -- the headless screen is never drawn wider than this
-  vim.cmd("silent tabnew | silent tabonly")
-  local path = "lua/a/very/long/path/that/does/not/fit/in/the/sidebar/at/all/banner.lua:12"
-  local raw = "It is in `" .. path .. "`.\n```lua\n  return `x`\n```"
+  local raw = "It is in `lua/banner.lua`.\n```lua\n  return `x`\n```"
   local calls = H.script({ plan = { H.plan }, ask = { { type = "answer", text = raw } } })
   sherpa.start("fix calc")
   local s = H.idle()
@@ -247,29 +247,5 @@ T.test("markup: a long path wraps as code, and the agent gets the raw text", fun
   H.idle()
   s:ask("sure?")
   H.idle()
-  T.ok(calls[3].prompt:find("[agent] " .. raw, 1, true), "later turns see the backticks")
-  local row
-  for i, l in ipairs(panel.log_lines()) do
-    row = row or (l == "  It is in " .. path .. "." and i or nil)
-  end
-  T.ok(row, "one buffer line, so the window can wrap it at any width")
-  -- On screen every cell of the path has the look of code, on all the rows it takes.
-  vim.api.nvim_win_call(panel.log_win, function()
-    vim.fn.winrestview({ topline = row, lnum = row })
-  end)
-  vim.cmd("redraw!")
-  local function attr(col)
-    local pos = vim.fn.screenpos(panel.log_win, row, col)
-    return vim.fn.screenattr(pos.row, pos.col), pos.row
-  end
-  local from = #"  It is in " + 1
-  local code, first = attr(from)
-  T.ok(code ~= attr(from - 2), "code does not look like the text around it")
-  local last
-  for col = from, from + #path - 1 do
-    local a, r = attr(col)
-    T.eq(code, a, "column " .. col)
-    last = r
-  end
-  T.ok(last > first, "the path wraps")
+  T.ok(calls[3].prompt:find("[agent] " .. raw, 1, true), "with the backticks")
 end)
