@@ -1,4 +1,4 @@
---- Sherpa sidebar: the scrollable Sherpa log on the top half, and under it Status with
+--- Sherpa sidebar: the scrollable Agent log on the top half, and under it Status with
 --- the planned tasks and the commands that apply. By default it is a full height split
 --- on the right, so the code keeps the left side. It is opened and updated without
 --- taking focus, and it is made of ordinary windows: move into it, scroll it and
@@ -25,7 +25,7 @@ local LOG_HL = {
 }
 -- Speakers get their name on its own line with the text indented under it, so long
 -- replies wrap in a clean column. The other kinds are single marked lines.
-local LOG_LABEL = { user = { "You", "SherpaUser" }, agent = { "Sherpa", "SherpaAgentName" } }
+local LOG_LABEL = { user = { "You", "SherpaUser" }, agent = { "Agent", "SherpaAgentName" } }
 local LOG_PREFIX = { activity = "  · ", user = "  ", agent = "  ", system = "  ", ok = "✓ ", warn = "! ", error = "x " }
 -- These start a new block: they get a blank line above them.
 local SPACED = { user = true, agent = true, ok = true, warn = true, error = true, step = true }
@@ -57,7 +57,7 @@ local function make_buf(name)
   pcall(vim.api.nvim_buf_set_name, buf, name)
   vim.keymap.set("n", "q", function()
     M.leave()
-  end, { buffer = buf, nowait = true, desc = "Sherpa: back to the code" })
+  end, { buffer = buf, nowait = true, desc = "Agent: back to the code" })
   return buf
 end
 
@@ -73,7 +73,7 @@ local function ensure_bufs()
       if m and m.file and vim.uv.fs_stat(m.file) then
         nav.open_file(m.file, m.line)
       end
-    end, { buffer = M.log_buf, nowait = true, desc = "Sherpa: explore the file on this line" })
+    end, { buffer = M.log_buf, nowait = true, desc = "Agent: explore the file on this line" })
   end
 end
 
@@ -165,7 +165,7 @@ function M.paint()
       local focused = win == cur
       local group = focused and accent or rest
       local rule, edge = glyphs(focused)
-      local title, note, note_hl = "Sherpa", M.unseen and "↓ new below (G)" or "", "SherpaWaiting"
+      local title, note, note_hl = "Agent", M.unseen and "↓ new below (G)" or "", "SherpaWaiting"
       if buf == M.plan_buf then
         title = "Status"
         if M.last then
@@ -363,7 +363,7 @@ function M.toggle()
   end
 end
 
---- Move into the Sherpa log, or back to the code when already there.
+--- Move into the Agent log, or back to the code when already there.
 function M.focus()
   if M.is_open() and vim.api.nvim_get_current_win() == M.log_win then
     return M.leave()
@@ -416,7 +416,7 @@ function M.to_tail()
   end
 end
 
---- Append an entry to the Sherpa log. The view only moves when it was already at
+--- Append an entry to the Agent log. The view only moves when it was already at
 --- the end: a reader who scrolled back keeps their place.
 function M.log(kind, text, meta)
   ensure_bufs()
@@ -743,7 +743,7 @@ local function build(s, width, bottom, rows)
   return out
 end
 
---- Split the sidebar rows: the Sherpa log gets half, the lower window the rest. On a
+--- Split the sidebar rows: the Agent log gets half, the lower window the rest. On a
 --- terminal too short for that the lower window keeps its essentials and the log at
 --- least a few rows. A long plan up for acceptance may take up to two thirds.
 local function heights(s, width, room)

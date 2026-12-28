@@ -110,7 +110,7 @@ function M.choose(opts, on_choice)
     row_to_option[#lines] = i
   end
   local buf, win = open_float(lines, {
-    title = "Sherpa needs a decision",
+    title = "Agent needs a decision",
     height = #lines + 1,
     footer = "1-9 or <CR> choose  c custom answer  q decide later",
   })
@@ -183,7 +183,7 @@ function M.exit(info, on_choice)
   lines[#lines + 1] = " and it refuses to run if the two cannot be separated safely."
 
   local buf, win = open_float(lines, {
-    title = "Exit this Sherpa session?",
+    title = "Exit this Agent session?",
     width = 72,
     height = #lines + 1,
     footer = "j/k move  <CR> choose  e exit  N nuke  <Esc> cancel",

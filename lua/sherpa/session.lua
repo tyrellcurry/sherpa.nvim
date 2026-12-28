@@ -71,7 +71,7 @@ end
 
 function S:warn(msg)
   self:log("warn", msg)
-  vim.notify("Sherpa: " .. msg, vim.log.levels.WARN)
+  vim.notify("Agent: " .. msg, vim.log.levels.WARN)
   return false
 end
 
@@ -149,7 +149,7 @@ function S:on_failure(kind, err)
     self.state = "held"
     self:log("system", "Paused. Continue to retry, or replan or stop.")
   end
-  vim.notify("Sherpa: " .. err, vim.log.levels.ERROR)
+  vim.notify("Agent: " .. err, vim.log.levels.ERROR)
 end
 
 function S:on_response(kind, obj, extra, b)
@@ -165,7 +165,7 @@ function S:on_response(kind, obj, extra, b)
     for i, o in ipairs(obj.options) do
       self:log("system", string.format("%d. %s%s", i, o.label, o.detail and (": " .. o.detail) or ""))
     end
-    vim.notify("Sherpa needs a decision (:Sherpa decide)", vim.log.levels.INFO)
+    vim.notify("Agent needs a decision (:Sherpa decide)", vim.log.levels.INFO)
   elseif t == "plan" then
     self:set_plan(obj, kind == "replan")
   elseif t == "change" then
@@ -240,7 +240,7 @@ function S:set_change(kind, obj, extra, b)
     line = line,
   })
   if not nav.follow(self.follow, b.origin, p.bufnr, line) then
-    vim.notify(string.format("Sherpa: change ready in %s:%d (:Sherpa goto)", p.rel, line), vim.log.levels.INFO)
+    vim.notify(string.format("Agent: change ready in %s:%d (:Sherpa goto)", p.rel, line), vim.log.levels.INFO)
   end
 end
 
@@ -588,7 +588,7 @@ function S:exit(mode)
       self:log("error", "Nuke refused. Nothing was changed and the session is still running.\n" .. table.concat(conflicts, "\n"))
       self:log("system", "Resolve these by hand, or exit and keep the accepted changes.")
       vim.notify(
-        "Sherpa: nuke refused, nothing was changed.\n" .. table.concat(conflicts, "\n"),
+        "Agent: nuke refused, nothing was changed.\n" .. table.concat(conflicts, "\n"),
         vim.log.levels.ERROR
       )
       self:refresh()
@@ -603,12 +603,12 @@ function S:exit(mode)
     self.state = "stopped"
     if #problems > 0 then
       self:log("error", "Some files could not be restored:\n" .. table.concat(problems, "\n"))
-      vim.notify("Sherpa: some files could not be restored:\n" .. table.concat(problems, "\n"), vim.log.levels.ERROR)
+      vim.notify("Agent: some files could not be restored:\n" .. table.concat(problems, "\n"), vim.log.levels.ERROR)
     end
     local summary = string.format("Session nuked: %d accepted change(s) in %d file(s) were taken back out.", steps, files)
     self:log("system", summary)
     self:close()
-    vim.notify("Sherpa: " .. summary, vim.log.levels.INFO)
+    vim.notify("Agent: " .. summary, vim.log.levels.INFO)
     return true
   end
 
@@ -627,7 +627,7 @@ function S:exit(mode)
   local summary = string.format("Session ended. %d accepted change(s) were kept.", steps)
   self:log("system", summary)
   self:close()
-  vim.notify("Sherpa: " .. summary, vim.log.levels.INFO)
+  vim.notify("Agent: " .. summary, vim.log.levels.INFO)
   return true
 end
 

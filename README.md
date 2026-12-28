@@ -59,7 +59,7 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
 
 1. Open Neovim in a project (the working directory is the session root).
 2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter.
-3. The Sherpa sidebar opens on the right: the scrollable Sherpa log on the top
+3. The Sherpa sidebar opens on the right: the scrollable Agent log on the top
    half, and under it Status with the planned tasks and the commands that apply.
    Your code keeps the left side and your cursor stays where it was.
 4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
@@ -100,7 +100,7 @@ Commands without a default key:
 
 | Command                         | Action                                                    |
 | ------------------------------- | --------------------------------------------------------- |
-| `:Sherpa activity`              | Move into the Sherpa log, or back to the code             |
+| `:Sherpa activity`              | Move into the Agent log, or back to the code              |
 | `:Sherpa panel`                 | Show or hide the sidebar                                  |
 | `:Sherpa next`                  | Continue after a pause, or regenerate a stale change      |
 | `:Sherpa decide [n]`            | Answer the pending decision                               |
@@ -128,7 +128,7 @@ completion setup is untouched everywhere else.
 The sidebar is two ordinary windows in a full height split on the right. From the
 top down:
 
-- **Sherpa**: the whole conversation and every tool call, with a header and a thin
+- **Agent**: the whole conversation and every tool call, with a header and a thin
   rule for the plan and for each step. It scrolls, and it gets the top half of the
   sidebar.
 - **Status**: the live state is in the title itself, for example
@@ -200,7 +200,7 @@ of the sidebar, and if that is not enough it goes below the commands and scrolls
 - **Explicit pause before applying.** The inline diff is drawn with extmarks. The
   buffer text is identical to what it was until you accept.
 - **Ask.** Questions carry the file, the line or selection, and the change under
-  review. Answers go to the Sherpa log and into the shared conversation, so
+  review. Answers go to the Agent log and into the shared conversation, so
   follow-up questions and later changes see them.
 - **Edit mode.** `<leader>ae` puts the proposal into the real buffer, in the window
   and at the cursor position you are already at. There is no split and no scratch
@@ -335,7 +335,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 82 tests, isolated Neovim, no network, no agent
+make test                       # 83 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
 make smoke-codex                # real codex CLI on a temporary fixture (uses tokens)

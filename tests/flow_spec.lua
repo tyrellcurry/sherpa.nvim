@@ -114,7 +114,7 @@ T.test("ask: multi-turn with line and selection context, proposal stays", functi
   T.ok(p1.prompt:find("Proposal currently under review", 1, true), "the proposal is part of the context")
   T.eq("change_review", s.state)
   T.ok(s.proposal, "asking keeps the proposal")
-  T.ok(H.log():find("Sherpa\n  Because it subtracts.", 1, true))
+  T.ok(H.log():find("Agent\n  Because it subtracts.", 1, true))
 
   vim.cmd("3,5Sherpa ask does the fix cover all of this?")
   H.idle()

@@ -31,7 +31,7 @@ local function row_of(text)
   error("no summary line: " .. text)
 end
 
-T.test("sidebar: full height split on the right, the Sherpa log on the top half", function()
+T.test("sidebar: full height split on the right, the Agent log on the top half", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   local win = api.nvim_get_current_win()
@@ -42,14 +42,14 @@ T.test("sidebar: full height split on the right, the Sherpa log on the top half"
   T.eq(0, code[2], "code is on the left")
   T.ok(log[2] > code[2], "the sidebar is on the right")
   T.eq(log[2], plan[2], "both windows share the sidebar column")
-  T.eq(0, log[1], "the Sherpa log is at the top")
+  T.eq(0, log[1], "the Agent log is at the top")
   T.ok(log[1] < plan[1], "and Status is below it")
   local log_h, plan_h = api.nvim_win_get_height(panel.log_win), api.nvim_win_get_height(panel.plan_win)
   T.eq(api.nvim_win_get_height(win), plan_h + log_h + 1, "the sidebar runs the full height")
   T.eq(math.floor((log_h + plan_h) / 2), log_h, "the log gets half of it")
   T.eq(require("sherpa.config").options.panel.width, api.nvim_win_get_width(panel.log_win))
   T.ok(api.nvim_win_get_width(win) > api.nvim_win_get_width(panel.log_win), "the code keeps more room")
-  T.ok(vim.wo[panel.log_win].winbar:find(" Sherpa ", 1, true), "the log is titled Sherpa")
+  T.ok(vim.wo[panel.log_win].winbar:find(" Agent ", 1, true), "the log is titled Agent")
   T.eq(nil, vim.wo[panel.log_win].winbar:find("Activity", 1, true))
 
   -- Top down: the live state in the title, the step, the planned tasks, the commands.
@@ -383,7 +383,7 @@ T.test("activity: step headers, spacing and dividers", function()
     T.eq("", lines[i + 1])
   end
   T.eq({ "", "You" }, { lines[at("  why?") - 2], lines[at("  why?") - 1] }, "questions are set apart under the speaker")
-  T.eq({ "", "Sherpa" }, { lines[at("  because") - 2], lines[at("  because") - 1] }, "and so are answers")
+  T.eq({ "", "Agent" }, { lines[at("  because") - 2], lines[at("  because") - 1] }, "and so are answers")
   local proposed = at("  Plan proposed: Fix add and document it.")
   T.eq("  Review the plan, then accept it or ask for a revision.", lines[proposed + 1], "the summary and the prompt are kept")
   T.eq(nil, H.log():find("1. Fix add", 1, true), "the tasks are only listed under Planned Tasks")
@@ -453,6 +453,65 @@ T.test("bindings: one key moves forward, and no hints for removed keys", functio
     T.eq(nil, text:find(gone, 1, true), "no hint for " .. gone)
   end
   T.ok(vim.tbl_contains(vim.fn.getcompletion("Sherpa ", "cmdline"), "replan"), "the commands are still there")
+end)
+
+T.test("labels: the UI says Agent, and Sherpa only in commands and user text", function()
+  H.fixture()
+  vim.g.mapleader = " "
+  vim.cmd.edit("calc.lua")
+  local decision = { type = "decision", question = "Style?", options = { { label = "A" }, { label = "B" } } }
+  H.script(
+    { plan = { H.plan }, step = { decision, H.fix }, ask = { { type = "answer", text = "sure" } }, revise = { { error = "boom" } } },
+    { mappings = { prefix = "<leader>a" } }
+  )
+  local seen = {}
+  local function float(open, want)
+    open()
+    local cfg = api.nvim_win_get_config(0)
+    T.eq(" " .. want .. " ", cfg.title[1][1])
+    vim.list_extend(seen, api.nvim_buf_get_lines(0, 0, -1, false))
+    keys("<Esc>")
+    vim.wait(10)
+  end
+  float(sherpa.start, "Agent: what do you want to build or change?")
+  sherpa.start("teach Sherpa to add")
+  local s = H.idle()
+  T.eq("─ Agent", H.title(panel.log_win))
+  float(sherpa.revise, "Agent: what should change?")
+  float(sherpa.replan, "Agent: why replan? (may be empty)")
+  float(sherpa.ask, "Ask Agent about calc.lua:1")
+  float(function()
+    sherpa.ask(nil, false)
+  end, "Ask Agent")
+  float(sherpa.exit, "Exit this Agent session?")
+  s:accept()
+  H.idle()
+  float(sherpa.decide, "Agent needs a decision")
+  s:decide(1)
+  H.idle()
+  s:ask("why?")
+  H.idle()
+  s:revise("smaller")
+  H.idle()
+  s:edit()
+  vim.cmd("write")
+  s:edit()
+  T.ok(H.log():find("Goal: teach Sherpa to add", 1, true), "user text is never rewritten")
+  vim.list_extend(seen, panel.log_lines())
+  vim.list_extend(seen, panel.plan_lines())
+  vim.cmd("Sherpa exit keep")
+  sherpa.accept()
+  for _, n in ipairs(T.notes) do
+    T.ok(n.msg:find("^Agent"), "notification: " .. n.msg)
+    seen[#seen + 1] = n.msg
+  end
+  for _, m in ipairs(api.nvim_get_keymap("n")) do
+    seen[#seen + 1] = (m.lhs or ""):find("^ a") and m.desc or nil
+  end
+  for _, text in ipairs(seen) do
+    local rest = text:gsub(":Sherpa", ""):gsub("teach Sherpa to add", "")
+    T.eq(nil, rest:find("Sherpa", 1, true), "old label in: " .. text)
+  end
 end)
 
 -- Section borders ---------------------------------------------------------------

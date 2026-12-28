@@ -186,7 +186,7 @@ function M.enter(s)
     buffer = buf,
     callback = function()
       vim.notify(
-        "Sherpa: nothing was written. This buffer holds a proposal that is not accepted yet; finish with "
+        "Agent: nothing was written. This buffer holds a proposal that is not accepted yet; finish with "
           .. key()
           .. " first.",
         vim.log.levels.WARN

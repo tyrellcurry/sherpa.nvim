@@ -43,7 +43,7 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa cancel           Kill the running agent turn.
 :Sherpa exit [keep|nuke] End the session, see |sherpa-exit|. Without an
                          argument a dialog asks first.
-:Sherpa activity         Move into the Sherpa log, or back to the code when
+:Sherpa activity         Move into the Agent log, or back to the code when
                          you are already in it.
 :Sherpa panel            Show or hide the sidebar.
 :Sherpa next             Continue after a pause, cancel or error, or
@@ -82,7 +82,7 @@ SIDEBAR                                                      *sherpa-sidebar*
 
 A full height split on the right made of two ordinary windows. From the top:
 
-    Sherpa              the scrollable log of the session, half the height
+    Agent               the scrollable log of the session, half the height
     Status              the live state in the title, for example
                         "Status  ● planning (22s)", and the step you are on
     Planned Tasks       the numbered steps of the plan
@@ -103,7 +103,7 @@ local to the sidebar windows are set.
 Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 
     q       back to the window you came from
-    <CR>    open the file named on this line (Sherpa log)
+    <CR>    open the file named on this line (Agent log)
 
 The log follows new output while its cursor is on the last line. When you have
 scrolled back, new output does not move your view and the title shows that

@@ -5,7 +5,7 @@ local M = {}
 M.session = nil
 
 local function notify(msg, level)
-  vim.notify("Sherpa: " .. msg, level or vim.log.levels.WARN)
+  vim.notify("Agent: " .. msg, level or vim.log.levels.WARN)
 end
 
 local function active()
@@ -109,9 +109,9 @@ local function setup_mappings()
       table.insert(M.skipped_mappings, mode .. " " .. lhs)
     elseif mode == "x" then
       -- Typed from visual mode so the command receives the '<,'> range.
-      vim.keymap.set("x", lhs, ":Sherpa " .. sub .. "<CR>", { silent = true, desc = "Sherpa: " .. k[4] })
+      vim.keymap.set("x", lhs, ":Sherpa " .. sub .. "<CR>", { silent = true, desc = "Agent: " .. k[4] })
     else
-      vim.keymap.set("n", lhs, "<Cmd>Sherpa " .. sub .. "<CR>", { desc = "Sherpa: " .. k[4] })
+      vim.keymap.set("n", lhs, "<Cmd>Sherpa " .. sub .. "<CR>", { desc = "Agent: " .. k[4] })
     end
   end
 end
@@ -128,7 +128,7 @@ function M.start(goal)
   if active() and M.session.state ~= "done" then
     return notify("a session is already running. Use :Sherpa stop first")
   end
-  prompt("Sherpa: what do you want to build or change?", goal, function(text)
+  prompt("Agent: what do you want to build or change?", goal, function(text)
     M.setup_highlights()
     M.session = require("sherpa.session").new(text)
     M.session:start()
@@ -181,9 +181,9 @@ function M.ask(question, ctx)
   if ctx == nil then
     ctx = M.context()
   end
-  local title = "Ask Sherpa"
+  local title = "Ask Agent"
   if ctx then
-    title = string.format("Ask Sherpa about %s:%d", ctx.file or "buffer", ctx.start_line)
+    title = string.format("Ask Agent about %s:%d", ctx.file or "buffer", ctx.start_line)
     if ctx.end_line ~= ctx.start_line then
       title = title .. "-" .. ctx.end_line
     end
@@ -201,7 +201,7 @@ function M.revise(feedback)
   if s.state ~= "plan_review" and s.state ~= "change_review" then
     return notify("there is nothing to revise right now")
   end
-  prompt("Sherpa: what should change?", feedback, function(text)
+  prompt("Agent: what should change?", feedback, function(text)
     s:revise(text)
   end)
 end
@@ -251,7 +251,7 @@ function M.replan(reason)
   if not s then
     return
   end
-  prompt("Sherpa: why replan? (may be empty)", reason, function(text)
+  prompt("Agent: why replan? (may be empty)", reason, function(text)
     s:replan(text)
   end, true)
 end
