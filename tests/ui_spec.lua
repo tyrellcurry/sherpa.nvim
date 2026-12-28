@@ -45,6 +45,121 @@ T.test("nav: no cursor theft when the user moved while the agent worked", functi
   T.eq({ 2, 0 }, api.nvim_win_get_cursor(win))
 end)
 
+--- A buffer like the one of a dashboard plugin.
+local function dashboard()
+  local buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(buf, 0, -1, false, { "NEOVIM", "", "Ship." })
+  api.nvim_win_set_buf(0, buf)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].modifiable = false
+end
+
+T.test("nav: every change is shown in the code window while the cursor is in the sidebar", function()
+  for _, section in ipairs({ "log_win", "plan_win" }) do
+    for _, start in ipairs({ "dashboard", "file" }) do
+      local dir = H.fixture()
+      vim.cmd("silent tabnew | silent tabonly")
+      vim.fn.writefile({ "return 1" }, dir .. "/other.lua")
+      vim.fn.writefile({ "notes" }, dir .. "/notes.txt")
+      if start == "file" then
+        vim.cmd.edit("notes.txt")
+      else
+        dashboard()
+      end
+      local code = api.nvim_get_current_win()
+      local other = { type = "change", step = 2, step_complete = false, title = "Other", file = "other.lua", edits = { { search = "return 1\n", replace = "return 2\n" } } }
+      H.script({ plan = { H.plan }, step = {
+        { delay = 30, response = H.fix },
+        { delay = 30, response = other },
+        { delay = 30, response = H.doc },
+      } })
+      sherpa.start("fix calc")
+      local s = H.idle()
+      local win = panel[section]
+      api.nvim_set_current_win(win)
+      local function shown(file, line, when)
+        H.idle()
+        when = string.format("%s, from %s over a %s", when, section, start)
+        T.eq("change_review", s.state, when)
+        T.eq(file, vim.fs.basename(api.nvim_buf_get_name(api.nvim_win_get_buf(code))), when)
+        T.eq(line, api.nvim_win_get_cursor(code)[1], when)
+        T.ok(#api.nvim_buf_get_extmarks(s.proposal.bufnr, require("sherpa.diff").ns, 0, -1, {}) > 0, when)
+        T.eq(win, api.nvim_get_current_win(), when .. ": the focus stays")
+      end
+      s:accept()
+      shown("calc.lua", 4, "the first change")
+      s:accept()
+      vim.cmd("normal! ggj") -- reading along is not moving away
+      shown("other.lua", 1, "the second")
+      s:edit()
+      T.eq({ code, "other.lua" }, { api.nvim_get_current_win(), vim.fn.expand("%:t") }, "edit mode goes to the file")
+      s:edit()
+      api.nvim_set_current_win(win)
+      s:accept()
+      vim.cmd("normal! Vk")
+      shown("calc.lua", 2, "the third, with a selection")
+      T.eq("V", api.nvim_get_mode().mode)
+      vim.cmd("normal! \27")
+      s:stop()
+      sherpa.session = nil
+    end
+  end
+end)
+
+T.test("nav: focus moves between the code and the sidebar while the agent works", function()
+  local dir = H.fixture()
+  vim.fn.writefile({ "one", "two", "three" }, dir .. "/notes.txt")
+  local function run(moves, setup)
+    vim.cmd("silent tabnew | silent tabonly")
+    setup()
+    local code = api.nvim_get_current_win()
+    H.script({ plan = { H.plan }, step = { { delay = 40, response = H.fix } } })
+    sherpa.start("fix calc")
+    local s = H.idle()
+    s:accept()
+    moves(code)
+    H.idle()
+    T.eq("change_review", s.state)
+    local out = vim.tbl_map(function(w)
+      return vim.fs.basename(api.nvim_buf_get_name(api.nvim_win_get_buf(w)))
+    end, vim.tbl_filter(nav.is_code_win, api.nvim_tabpage_list_wins(0)))
+    local told = T.notes[#T.notes] and T.notes[#T.notes].msg:find("change ready", 1, true) ~= nil or false
+    s:stop()
+    sherpa.session = nil
+    T.notes[#T.notes + 1] = { msg = "" }
+    return { out, told }
+  end
+  local function notes()
+    vim.cmd.edit("notes.txt")
+  end
+  T.eq({ { "calc.lua" }, false }, run(function()
+    api.nvim_set_current_win(panel.log_win)
+  end, notes), "into Comms")
+  T.eq({ { "calc.lua" }, false }, run(function(code)
+    api.nvim_set_current_win(panel.log_win)
+    api.nvim_set_current_win(code)
+  end, notes), "and back")
+  T.eq({ { "notes.txt" }, true }, run(function(code)
+    api.nvim_win_set_cursor(code, { 3, 0 })
+    api.nvim_set_current_win(panel.log_win)
+  end, notes), "who moved in a file is left there, also from Comms")
+  T.eq({ { "calc.lua" }, false }, run(function(code)
+    api.nvim_win_set_cursor(code, { 3, 0 })
+  end, dashboard), "a dashboard is no place to be left at")
+  -- With two files the one used last is the one that changes.
+  T.eq({ { "notes.txt", "calc.lua" }, false }, run(function() end, function()
+    notes()
+    vim.cmd("rightbelow vsplit other.txt")
+  end))
+  T.eq({ { "notes.txt", "other.txt" }, true }, run(function()
+    vim.cmd("wincmd h")
+    api.nvim_set_current_win(panel.log_win)
+  end, function()
+    notes()
+    vim.cmd("rightbelow vsplit other.txt")
+  end), "going to the other file is moving")
+end)
+
 T.test("nav: explore mode never follows", function()
   local dir = H.fixture()
   vim.fn.writefile({ "one" }, dir .. "/notes.txt")
@@ -120,7 +235,7 @@ T.test("ui: goal prompt, decision prompt and ask prompt through real keys", func
   T.ok(calls[#calls].prompt:find("calc.lua line 3:\nfunction M.add(a, b)", 1, true), "context is taken before the prompt opened")
 end)
 
-T.test("edits: jump to the next and the previous one, from anywhere", function()
+T.test("chunks: jump to the next and the previous one, from anywhere", function()
   local dir = H.fixture()
   vim.g.mapleader = " "
   local text = { "local M = {}" }
@@ -141,7 +256,7 @@ T.test("edits: jump to the next and the previous one, from anywhere", function()
     keys(key)
     T.eq({ code, want }, { api.nvim_get_current_win(), api.nvim_win_get_cursor(0)[1] }, msg or key)
   end
-  T.eq(5, api.nvim_win_get_cursor(0)[1], "it opens at the first edit")
+  T.eq(5, api.nvim_win_get_cursor(0)[1], "it opens at the first chunk")
   at(60, " an")
   T.ok(vim.fn.winline() + 3 <= api.nvim_win_get_height(0), "the lines it adds are in view")
   at(110, " an")
@@ -150,7 +265,7 @@ T.test("edits: jump to the next and the previous one, from anywhere", function()
   at(60, " ap")
   at(5, "2 an", "a count")
   api.nvim_win_set_cursor(0, { 111, 0 })
-  at(110, " ap", "from inside an edit to its start")
+  at(110, " ap", "from inside a chunk to its start")
   at(111, "\15", "<C-o> goes back")
   sherpa.back()
   T.eq(111, api.nvim_win_get_cursor(0)[1])
@@ -175,7 +290,7 @@ T.test("edits: jump to the next and the previous one, from anywhere", function()
   code = first
 
   local commands = table.concat(panel.plan_lines(), "\n")
-  T.ok(commands:find("<leader>an/p next/previous edit", 1, true), commands)
+  T.ok(commands:find("<leader>an/p next/previous chunk", 1, true), commands)
 
   -- In edit mode the text has the edits in it, also those of the user.
   s:edit()
@@ -198,7 +313,7 @@ T.test("edits: jump to the next and the previous one, from anywhere", function()
   T.ok(T.notes[#T.notes].msg:find("no change under review", 1, true))
 end)
 
-T.test("edits: lines that go above the first one are in view after a jump", function()
+T.test("chunks: lines that go above the first one are in view after a jump", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   local change = { type = "change", step = 1, title = "Header", file = "calc.lua", edits = {
@@ -206,9 +321,9 @@ T.test("edits: lines that go above the first one are in view after a jump", func
     { search = "return M\n", replace = "return M -- end\n" },
   } }
   H.to_change({ plan = { H.plan }, step = { change } })
-  vim.cmd("Sherpa next_edit")
+  vim.cmd("Sherpa next_chunk")
   T.eq(7, api.nvim_win_get_cursor(0)[1])
-  vim.cmd("Sherpa next_edit")
+  vim.cmd("Sherpa next_chunk")
   local view = vim.fn.winsaveview()
   T.eq({ 1, 1, 2 }, { view.lnum, view.topline, view.topfill })
 end)

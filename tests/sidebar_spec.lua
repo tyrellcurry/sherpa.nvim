@@ -100,7 +100,7 @@ T.test("sidebar: full height split on the right, Comms on top and the Overview b
     { " Planned Tasks  step 1 of 3", " ▶ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "" },
     vim.list_slice(lines, 1, 5)
   )
-  T.eq(6, row_of(" Sherpa Commands"))
+  T.eq(6, row_of(" Commands"))
   T.ok(lines[7]:find("accept", 1, true), "the commands are right under their heading")
   T.eq({ "", " Status  ■ waiting for you: review the change", "" }, panel.foot_lines())
   for _, gone in ipairs({ "Progress", "|||", "fix calc", "calc.lua", "Change under review", "waiting for you" }) do
@@ -131,7 +131,7 @@ T.test("sidebar: the bottom layout is still available", function()
   T.eq(require("sherpa.config").options.panel.height, api.nvim_win_get_height(panel.log_win))
   T.ok(plan_text():find("step 1 of 3", 1, true))
   pinned("bottom layout")
-  T.ok(row_of(" Planned Tasks  step 1 of 3") < row_of(" Sherpa Commands"))
+  T.ok(row_of(" Planned Tasks  step 1 of 3") < row_of(" Commands"))
 end)
 
 T.test("status: the live state is on the last row and counts while the agent works", function()
@@ -141,7 +141,7 @@ T.test("status: the live state is on the last row and counts while the agent wor
   sherpa.start("fix calc")
   local s = H.session()
   T.eq("Status  ● planning (0s)", status())
-  T.eq(" Sherpa Commands", panel.plan_lines()[1], "nothing is said about a missing plan")
+  T.eq(" Commands", panel.plan_lines()[1], "nothing is said about a missing plan")
   s.busy.started = s.busy.started - 21000
   T.wait(function()
     return status() == "Status  ● planning (22s)"
@@ -172,7 +172,7 @@ T.test("tasks: the proposed plan is task 0 only while it waits for acceptance", 
   sherpa.start("fix calc")
   T.eq(nil, plan_text():find("Planned Tasks", 1, true), "no heading without tasks")
   local s = H.idle()
-  local want = { " Planned Tasks", zero, " ○ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "", " Sherpa Commands" }
+  local want = { " Planned Tasks", zero, " ○ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "", " Commands" }
   T.eq(want, vim.list_slice(panel.plan_lines(), 1, 7))
   T.eq(nil, plan_text():find("step ", 1, true), "no current step yet")
   s:ask("why?")
@@ -229,8 +229,8 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
     row_of(string.format(" ○ %d. Task title %d", i, i))
   end
   T.eq(" Planned Tasks  31, scroll to see all", panel.plan_lines()[1])
-  T.eq(nil, plan_text():find("Sherpa Commands", 1, true))
-  T.eq({ "", " Sherpa Commands" }, vim.list_slice(panel.foot_lines(), 1, 2), "the commands stay in view while the list scrolls")
+  T.eq(nil, plan_text():find("Commands", 1, true))
+  T.eq({ "", " Commands" }, vim.list_slice(panel.foot_lines(), 1, 2), "the commands stay in view while the list scrolls")
   pinned("a long plan")
 
   -- The cursor never goes under the pinned rows, whichever way it is scrolled.
@@ -269,7 +269,7 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
   H.idle()
   pinned("working on a long plan")
   visible("everything")
-  row_of(" Sherpa Commands")
+  row_of(" Commands")
   T.ok(plan_text():find("… 8 earlier", 1, true) and plan_text():find("▶ 10. Task title 10", 1, true))
   T.ok(plan_text():find("… %d+ more"))
 end)
@@ -711,8 +711,7 @@ T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in c
     seen[#seen + 1] = (m.lhs or ""):find("^ a") and m.desc or nil
   end
   for _, text in ipairs(seen) do
-    -- The one heading that has the name on purpose.
-    local rest = (text == " Sherpa Commands" and "" or text):gsub(":Sherpa", ""):gsub("teach Sherpa to add", "")
+    local rest = text:gsub(":Sherpa", ""):gsub("teach Sherpa to add", "")
     T.eq(nil, rest:find("Sherpa", 1, true), "old label in: " .. text)
   end
 end)

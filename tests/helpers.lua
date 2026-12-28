@@ -152,12 +152,17 @@ function H.dialog()
       local rows = vim.tbl_filter(function(l)
         return l ~= ""
       end, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+      local top = 1
+      while not rows[top]:find("╭", 1, true) do
+        top = top + 1
+      end
       return {
         win = win,
+        heading = top > 1 and vim.trim(rows[1]) or nil,
         frame = w,
         rows = rows,
         lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),
-        title = bare(rows[1]),
+        title = bare(rows[top]),
         keys = bare(rows[#rows]),
       }
     end

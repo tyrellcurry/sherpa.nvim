@@ -64,7 +64,7 @@ T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", 
       "Accepted changes: 1 in 1 file",
       "",
       " Cancel        Keep the session running.",
-      " Save & Exit   End the session. Accepted changes stay and are saved.",
+      " Save & Exit   End the session. Accepted changes are saved.",
       " Nuke          End the session. All changes it made are discarded.",
       "",
       "Nuke takes every accepted change of this session back out of your files. Your own edits stay. If one overlaps a session change, nothing is discarded and the session goes on.",
@@ -195,6 +195,32 @@ T.test("dialogs: padded on both sides of the border, at every size, and gone as 
   end
   vim.o.showbreak = ""
   T.eq("decision", s.state)
+end)
+
+T.test("dialogs: the first prompt has the name and the version above its border", function()
+  H.fixture()
+  H.script({ plan = { H.plan } })
+  for _, size in ipairs({ { 160, 50, true }, { 60, 14, true }, { 60, 13, false } }) do
+    vim.o.columns, vim.o.lines = size[1], size[2]
+    sherpa.start()
+    local d = H.dialog()
+    T.eq({ "Agent: what do you want to build or change?", size[3] and "Sherpa V1.x.x" or nil }, { d.title, d.heading })
+    local text, frame = api.nvim_win_get_config(d.win), api.nvim_win_get_config(d.frame)
+    T.eq(size[3] and 4 or 3, text.row - frame.row)
+    T.eq(#api.nvim_buf_get_lines(api.nvim_win_get_buf(d.frame), 0, -1, false) + 1, frame.height, "and a blank row below it")
+    if size[3] then
+      local rows = api.nvim_buf_get_lines(api.nvim_win_get_buf(d.frame), 0, 3, false)
+      T.eq("", rows[1], "with room above it")
+      T.eq(rows[2]:find("Sherpa", 1, true) - 1, api.nvim_strwidth(rows[3]:match("^(.-)Agent")), "in line with the title")
+    end
+    vim.cmd.stopinsert()
+    api.nvim_win_close(d.win, true)
+  end
+  vim.o.columns, vim.o.lines = 160, 50
+  sherpa.start("fix calc")
+  H.idle()
+  sherpa.ask(nil, false)
+  T.eq(nil, H.dialog().heading, "only the first one")
 end)
 
 T.test("dialogs: the title and the keys have the background of the dialog in every theme", function()
