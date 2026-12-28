@@ -9,7 +9,7 @@ local TURN = {
   replan = "Working on the new plan",
   step = "Working on the next change",
   revise = "Revising the change",
-  ask = "Working on the answer",
+  ask = "Working on the reply",
   review = "Reviewing your edit",
   final = "Reviewing changes",
 }

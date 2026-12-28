@@ -386,7 +386,7 @@ T.test("loading: says what goes on now, on one row at every width", function()
   local function row()
     return vim.tbl_filter(is_bar, drawn())
   end
-  T.eq({ "  ||||||||||||  Working on the answer" }, row(), "a new turn starts with what it is for")
+  T.eq({ "  ||||||||||||  Working on the reply" }, row(), "a new turn starts with what it is for")
   T.wait(function()
     return (row()[1] or ""):find("Searching the project", 1, true)
   end, "the search")
@@ -481,7 +481,7 @@ T.test("outcomes: one short message per action, proposed and applied told apart"
     "Revised proposal, not applied yet: Fix add (calc.lua:4)",
     "No changes to the proposal. It is not applied yet.",
     "Review of your edit (approve), not applied yet: Fine.",
-    "Cancelled while answering your question. Nothing new was applied.",
+    "Cancelled while replying to you. Nothing new was applied.",
     "Applied and saved: Fix add (calc.lua)",
     "Discarded, not applied: Document add",
     "Applied and saved: Document add (calc.lua)",

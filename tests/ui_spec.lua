@@ -116,22 +116,100 @@ T.test("ui: goal prompt, decision prompt and ask prompt through real keys", func
   keys("iwhy?<CR>")
   H.call(calls, 4)
   T.eq("ask", calls[4].kind)
-  T.ok(calls[#calls].prompt:find("Question: why?", 1, true))
+  T.ok(calls[#calls].prompt:find("Message: why?", 1, true))
   T.ok(calls[#calls].prompt:find("calc.lua line 3:\nfunction M.add(a, b)", 1, true), "context is taken before the prompt opened")
+end)
+
+T.test("edits: jump to the next and the previous one, from anywhere", function()
+  local dir = H.fixture()
+  vim.g.mapleader = " "
+  local text = { "local M = {}" }
+  for i = 2, 120 do
+    text[i] = "-- line " .. i
+  end
+  vim.fn.writefile(text, dir .. "/long.lua")
+  vim.fn.writefile({ "notes" }, dir .. "/notes.txt")
+  vim.cmd.edit("long.lua")
+  local change = { type = "change", step = 1, title = "Three edits", file = "long.lua", edits = {
+    { search = "-- line 5\n", replace = "-- five\n" },
+    { search = "-- line 60\n", replace = "-- line 60\n-- new 1\n-- new 2\n-- new 3\n" },
+    { search = "-- line 110\n-- line 111\n", replace = "" },
+  } }
+  local s = H.to_change({ plan = { H.plan }, step = { change } }, { mappings = { prefix = "<leader>a" } })
+  local code = api.nvim_get_current_win()
+  local function at(want, key, msg)
+    keys(key)
+    T.eq({ code, want }, { api.nvim_get_current_win(), api.nvim_win_get_cursor(0)[1] }, msg or key)
+  end
+  T.eq(5, api.nvim_win_get_cursor(0)[1], "it opens at the first edit")
+  at(60, " an")
+  T.ok(vim.fn.winline() + 3 <= api.nvim_win_get_height(0), "the lines it adds are in view")
+  at(110, " an")
+  at(5, " an", "around the end")
+  at(110, " ap", "and around the start")
+  at(60, " ap")
+  at(5, "2 an", "a count")
+  api.nvim_win_set_cursor(0, { 111, 0 })
+  at(110, " ap", "from inside an edit to its start")
+  at(111, "\15", "<C-o> goes back")
+  sherpa.back()
+  T.eq(111, api.nvim_win_get_cursor(0)[1])
+
+  -- From the sidebar it goes on where the cursor is in the code.
+  api.nvim_win_set_cursor(0, { 30, 0 })
+  api.nvim_set_current_win(panel.log_win)
+  at(60, " an")
+  -- With another file in the window it starts at the first or the last one.
+  vim.cmd.edit("notes.txt")
+  at(5, " an")
+  vim.cmd.edit("notes.txt")
+  at(110, " ap")
+  T.eq("long.lua", vim.fn.expand("%:t"))
+  -- A second window on the file is the one that moves, when it is the current one.
+  vim.cmd("split")
+  local first = code
+  code = api.nvim_get_current_win()
+  at(5, " an")
+  T.eq(110, api.nvim_win_get_cursor(first)[1])
+  vim.cmd("close")
+  code = first
+
+  local commands = table.concat(panel.plan_lines(), "\n")
+  T.ok(commands:find("<leader>an/p next/previous edit", 1, true), commands)
+
+  -- In edit mode the text has the edits in it, also those of the user.
+  s:edit()
+  api.nvim_buf_set_lines(0, 19, 20, false, { "-- mine" })
+  api.nvim_win_set_cursor(0, { 1, 0 })
+  at(5, " an")
+  at(20, " an")
+  at(61, " an")
+  at(112, " an", "the line before the removed ones")
+  s:finish_edit({ review = false })
+
+  api.nvim_buf_set_lines(0, 0, 1, false, { "local N = {}" })
+  s:check_stale()
+  at(vim.fn.line("."), " an", "not in a stale change")
+  T.ok(T.notes[#T.notes].msg:find("stale", 1, true))
+  vim.cmd("silent undo")
+  s:check_stale()
+  s:discard()
+  at(vim.fn.line("."), " an")
+  T.ok(T.notes[#T.notes].msg:find("no change under review", 1, true))
 end)
 
 T.test("mappings: defaults under the prefix, existing keys are never replaced", function()
   H.fixture()
   vim.g.mapleader = " "
-  vim.keymap.set("n", "<leader>ar", "<Nop>", { desc = "mine" })
+  vim.keymap.set("n", "<leader>ad", "<Nop>", { desc = "mine" })
   H.script({ plan = { H.plan }, step = { H.fix, { type = "done" } } }, { mappings = { prefix = "<leader>a" } })
-  T.eq("mine", vim.fn.maparg("<leader>ar", "n", false, true).desc)
-  T.eq({ "n <leader>ar" }, sherpa.skipped_mappings)
+  T.eq("mine", vim.fn.maparg("<leader>ad", "n", false, true).desc)
+  T.eq({ "n <leader>ad" }, sherpa.skipped_mappings)
   T.ok(vim.fn.maparg("<leader>aa", "n"):find("Sherpa accept", 1, true))
   T.ok(vim.fn.maparg("<leader>aq", "x"):find("Sherpa ask", 1, true))
   T.ok(vim.fn.maparg("<leader>ax", "n"):find("Sherpa exit", 1, true))
   T.ok(vim.fn.maparg("<leader>ac", "n"):find("Sherpa cancel", 1, true))
-  for _, k in ipairs({ "f", "b", "p", "n", "o", "t" }) do
+  for _, k in ipairs({ "f", "b", "o", "t", "r" }) do
     T.eq("", vim.fn.maparg("<leader>a" .. k, "n"), "no default mapping for " .. k)
   end
 
@@ -144,7 +222,7 @@ T.test("mappings: defaults under the prefix, existing keys are never replaced", 
   keys(" aa")
   H.idle()
   T.eq("done", s.state)
-  vim.keymap.del("n", "<leader>ar")
+  vim.keymap.del("n", "<leader>ad")
 end)
 
 T.test("mappings: visual ask sends the selection", function()

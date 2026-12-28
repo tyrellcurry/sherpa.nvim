@@ -120,12 +120,85 @@ T.test("ask: multi-turn with line and selection context, proposal stays", functi
   H.idle()
   local p2 = calls[#calls]
   T.ok(p2.prompt:find("calc.lua lines 3 to 5:\nfunction M.add(a, b)\n  return a - b\nend", 1, true), "selection is sent")
-  T.ok(p2.prompt:find("Question: why is this wrong?", 1, true), "earlier question is in the conversation")
+  T.ok(p2.prompt:find("On the proposal 'Fix add': why is this wrong?", 1, true), "earlier question is in the conversation")
   T.ok(p2.prompt:find("Because it subtracts.", 1, true), "earlier answer is in the conversation")
 
   s:accept()
   H.idle()
   T.ok(calls[#calls].prompt:find("Yes, both.", 1, true), "conversation survives into later turns")
+end)
+
+T.test("ask: a request for something else is a revision of the plan or the change", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  local plan2 = { type = "plan", summary = "Only fix.", steps = { { title = "Fix add" } } }
+  local revised = vim.deepcopy(H.fix)
+  revised.edits = { { search = "  return a - b\n", replace = "  return (a + b)\n" } }
+  local decision = { type = "decision", question = "Style?", options = { { label = "A" }, { label = "B" } } }
+  local calls = H.script({ plan = { H.plan, plan2 }, step = { H.fix }, ask = { plan2, revised, decision, H.fix } })
+  sherpa.start("fix calc")
+  local s = H.idle()
+  sherpa.ask("skip the docs", false)
+  H.idle()
+  local prompt = calls[#calls].prompt
+  T.ok(prompt:find("Message: skip the docs", 1, true) and prompt:find('"type":"answer"', 1, true) and prompt:find('"type":"plan"', 1, true), "both replies are offered")
+  T.eq({ "plan_review", "Only fix.", 2 }, { s.state, s.plan.summary, #s.plan.steps })
+  T.eq("Only fix.", s.plan.summary)
+
+  s:accept()
+  H.idle()
+  sherpa.ask("wrap it in parens")
+  H.idle()
+  prompt = calls[#calls].prompt
+  T.ok(prompt:find('"type":"change"', 1, true) and prompt:find("It refers to calc.lua line", 1, true))
+  T.eq({ "change_review", "  return (a + b)" }, { s.state, s.proposal.new_lines[4] })
+  T.ok(H.log():find("You\n  wrap it in parens\n  [about calc.lua line", 1, true), "what was typed is logged as it is")
+  T.ok(H.log():find("Revised proposal, not applied yet: Fix add", 1, true))
+  T.eq("  return a - b", H.read(dir .. "/calc.lua")[4], "nothing is applied")
+
+  sherpa.ask("use the house style")
+  H.idle()
+  T.eq({ "decision", nil }, { s.state, s.proposal })
+
+  -- With nothing under review it can only be a question.
+  s:decide(1)
+  H.idle()
+  s:discard()
+  T.eq("held", s.state)
+  sherpa.ask("and now?")
+  H.idle()
+  T.ok(calls[#calls].prompt:find("Do not propose changes in this turn.\nQuestion: and now?", 1, true))
+  T.ok(H.log():find('unexpected response type "change" for a ask request', 1, true))
+  T.eq({ "held", nil }, { s.state, s.proposal })
+end)
+
+T.test("ask: a revision that comes late never replaces what the user edited meanwhile", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local revised = vim.deepcopy(H.fix)
+  revised.edits = { { search = "  return a - b\n", replace = "  return (a + b)\n" } }
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix }, ask = { { delay = 60, response = revised } } })
+  -- Still in edit mode when it comes.
+  sherpa.ask("wrap it in parens")
+  T.ok(s:edit())
+  api.nvim_buf_set_lines(0, 3, 4, false, { "  return b + a" })
+  H.idle()
+  T.ok(s.editing, "edit mode goes on")
+  T.eq("  return b + a", api.nvim_buf_get_lines(0, 3, 4, false)[1])
+  T.ok(H.log():find("so your version stays", 1, true))
+  s:finish_edit({ review = false })
+  T.eq("  return b + a", s.proposal.new_lines[4])
+  -- Edited and finished before it comes.
+  sherpa.ask("wrap it in parens")
+  s:edit()
+  api.nvim_buf_set_lines(0, 3, 4, false, { "  return b + a + 0" })
+  s:finish_edit({ review = false })
+  H.idle()
+  T.eq({ "change_review", "  return b + a + 0" }, { s.state, s.proposal.new_lines[4] })
+  -- Untouched, it is replaced.
+  sherpa.ask("wrap it in parens")
+  H.idle()
+  T.eq("  return (a + b)", s.proposal.new_lines[4])
 end)
 
 T.test("revise: feedback produces a replacement proposal", function()

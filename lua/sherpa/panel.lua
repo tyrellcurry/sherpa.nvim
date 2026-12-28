@@ -10,6 +10,7 @@ local config = require("sherpa.config")
 local markup = require("sherpa.markup")
 local motion = require("sherpa.motion")
 local nav = require("sherpa.nav")
+local proposal = require("sherpa.proposal")
 local wrap = require("sherpa.wrap")
 
 local M = {}
@@ -793,7 +794,7 @@ local BUSY_TEXT = {
   replan = "replanning",
   step = "preparing the next change",
   revise = "revising the change",
-  ask = "answering your question",
+  ask = "replying to you",
   review = "reviewing your edit",
   final = "doing the final review",
 }
@@ -810,20 +811,26 @@ local function hints(s)
     return {}
   end
   local out = {}
+  local function jumps()
+    if s.proposal and not s.proposal.stale and #proposal.hunks(s.proposal) > 1 then
+      out[#out + 1] = pre and k("n/p", "", "next/previous edit") or ":Sherpa next_edit, prev_edit"
+    end
+  end
   if s.editing then
     out = { k("e", "edit", "finish and review"), k("d", "discard", "discard") }
+    jumps()
   elseif s.busy then
     out = { k("c", "cancel", "cancel the agent") }
   elseif s.state == "plan_review" then
-    out = { k("a", "accept", "accept plan"), k("r", "revise", "revise"), k("q", "ask", "ask") }
+    out = { k("a", "accept", "accept plan"), k("q", "ask", pre and "ask or revise" or "ask") }
   elseif s.state == "change_review" then
     out = {
       k("a", "accept", "accept"),
-      k("q", "ask", "ask"),
-      k("r", "revise", "revise"),
+      k("q", "ask", pre and "ask or revise" or "ask"),
       k("e", "edit", "edit"),
       k("d", "discard", "discard"),
     }
+    jumps()
   elseif s.state == "decision" then
     out = { k("a", "accept", "choose an option") }
   elseif s.state == "held" then
@@ -1006,16 +1013,20 @@ local function command_lines(s, width)
     return {}
   end
   local out = { { " Sherpa Commands", "SherpaTitle" } }
-  local line = ""
   for _, h in ipairs(hs) do
-    if line ~= "" and vim.fn.strdisplaywidth(line .. "  " .. h) > math.max(4, width - 2) then
-      out[#out + 1] = { " " .. line, "SherpaHint" }
-      line = h
+    -- In the first row that has room for it, so that they take as few rows as they can.
+    local at
+    for i = 2, #out do
+      if not at and vim.api.nvim_strwidth(out[i][1] .. "  " .. h) < width then
+        at = i
+      end
+    end
+    if at then
+      out[at][1] = out[at][1] .. "  " .. h
     else
-      line = line == "" and h or (line .. "  " .. h)
+      out[#out + 1] = { " " .. h, "SherpaHint" }
     end
   end
-  out[#out + 1] = { " " .. line, "SherpaHint" }
   return out
 end
 

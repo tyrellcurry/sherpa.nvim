@@ -147,6 +147,8 @@ function S:request(kind, extra)
     activity = activity.new(kind),
     origin = nav.snapshot(),
     prev_state = self.state,
+    proposal = self.proposal,
+    lines = self.proposal and self.proposal.new_lines,
     said = {},
   }
   self.notice = nil
@@ -188,7 +190,7 @@ function S:request(kind, extra)
         self:on_failure(kind, err)
       else
         local obj, perr = protocol.parse(text)
-        perr = perr or protocol.validate(kind, obj)
+        perr = perr or protocol.validate(kind, obj, extra)
         if perr then
           self:on_failure(kind, perr)
         else
@@ -217,6 +219,17 @@ end
 
 function S:on_response(kind, obj, extra, b)
   local t = obj.type
+  if kind == "ask" and t ~= "answer" then
+    -- It was a request and not a question: go on as for a revision.
+    if extra.revises == "change" then
+      local p = self.proposal
+      if self.editing or not p or p ~= b.proposal or p.new_lines ~= b.lines then
+        self:log("agent", "You edited the change while I revised it, so your version stays. Ask again to revise that one.")
+        return
+      end
+    end
+    kind, extra = extra.revises == "plan" and "plan" or "revise", { feedback = extra.question }
+  end
   if t == "decision" then
     if kind == "revise" then
       self:drop_proposal()
@@ -440,17 +453,31 @@ function S:accept()
   return self:advance()
 end
 
+--- What a message to the agent can ask to have changed: "plan", "change" or nothing.
+function S:revisable()
+  if self.busy or self.editing then
+    return nil
+  end
+  return self.state == "plan_review" and "plan" or self.state == "change_review" and "change" or nil
+end
+
+--- Send a message about what is on the screen. A question gets an answer. While a plan or a
+--- change is under review it can also ask for a different one, which is then the reply.
 function S:ask(question, context)
   if not self:idle_guard("ask") then
     return false
   end
+  local revises = self:revisable()
+  local on = revises == "plan" and "On the proposed plan: "
+    or revises == "change" and string.format("On the proposal '%s': ", self.proposal.title)
+    or "Question: "
   local shown = question
   if context then
     shown = shown .. "\n[about " .. protocol.context_text(context):gsub(":\n.*", "") .. "]"
   end
-  self:say("user", "Question: " .. question .. (context and ("\nAbout " .. protocol.context_text(context)) or ""))
+  self:say("user", on .. question .. (context and ("\nAbout " .. protocol.context_text(context)) or ""))
   self:log("user", shown)
-  return self:request("ask", { question = question, context = context })
+  return self:request("ask", { question = question, context = context, revises = revises })
 end
 
 function S:revise(feedback)

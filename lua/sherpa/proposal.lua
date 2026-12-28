@@ -110,6 +110,24 @@ function M.hunks(p)
   return util.diff(util.to_text(p.base_lines), util.to_text(p.new_lines), { result_type = "indices" }) or {}
 end
 
+--- The edits as places in a buffer that holds `lines`, from the top: the line to be on, the
+--- rows from there that belong to the edit, and how many of them are drawn above that line.
+--- @param lines table|nil the text while it is edited. Without it, the file with the preview.
+function M.edits(p, lines)
+  local out = {}
+  if lines then
+    for _, h in ipairs(util.diff(util.to_text(p.base_lines), util.to_text(lines), { result_type = "indices" }) or {}) do
+      out[#out + 1] = { line = math.min(math.max(h[3], 1), #lines), rows = math.max(h[4], 1), above = 0 }
+    end
+    return out
+  end
+  for _, h in ipairs(M.hunks(p)) do
+    local sa, ca, _, cb = unpack(h)
+    out[#out + 1] = { line = math.max(sa, 1), rows = math.max(ca, 1) + cb, above = sa == 0 and cb or 0 }
+  end
+  return out
+end
+
 --- First changed line (1-based) in the target buffer.
 function M.first_line(p)
   local h = M.hunks(p)[1]

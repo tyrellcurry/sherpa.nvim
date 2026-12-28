@@ -6,6 +6,10 @@ return function(request)
   local s = request.session
   local kind = request.kind
   local delay = 400
+  local feedback = request.extra.feedback
+  if kind == "ask" and request.extra.revises == "change" and not request.extra.question:find("?", 1, true) then
+    kind, feedback = "revise", request.extra.question
+  end
 
   if kind == "plan" or kind == "replan" then
     if #s.decisions == 0 then
@@ -34,7 +38,7 @@ return function(request)
 
   if kind == "step" or kind == "revise" then
     local bang = (s.decisions[1] and s.decisions[1].answer:find("Enthusiastic")) and "!" or ""
-    local note = kind == "revise" and "-- Revised as requested: " .. request.extra.feedback:gsub("\n", " ") .. "\n" or ""
+    local note = kind == "revise" and "-- Revised as requested: " .. feedback:gsub("\n", " ") .. "\n" or ""
     local n = #s.accepted
     if n == 0 then
       return {

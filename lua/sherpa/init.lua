@@ -105,10 +105,11 @@ end
 M.default_keys = {
   { "s", "n", "start", "start a session" },
   { "a", "n", "accept", "accept, continue, or answer the decision" },
-  { "q", "n", "ask", "ask about this line" },
-  { "q", "x", "ask", "ask about the selection" },
-  { "r", "n", "revise", "request a revision" },
+  { "q", "n", "ask", "ask about this line, or ask for a revision" },
+  { "q", "x", "ask", "ask about the selection, or ask for a revision" },
   { "e", "n", "edit", "edit the proposal in place, again to finish" },
+  { "n", "n", "next_edit", "next edit of the change" },
+  { "p", "n", "prev_edit", "previous edit of the change" },
   { "d", "n", "discard", "discard the proposal" },
   { "c", "n", "cancel", "cancel the running agent" },
   { "x", "n", "exit", "exit the session" },
@@ -194,7 +195,8 @@ function M.context(line1, line2)
   }
 end
 
---- Ask a question. ctx is captured before any prompt opens.
+--- Ask a question, or ask for a different plan or change while one is under review.
+--- ctx is captured before any prompt opens.
 function M.ask(question, ctx)
   local s = need_session()
   if not s then
@@ -203,12 +205,14 @@ function M.ask(question, ctx)
   if ctx == nil then
     ctx = M.context()
   end
-  local title = "Ask Agent"
+  local revises = s:revisable()
+  local title = revises and ("Ask Agent or revise the " .. revises) or "Ask Agent"
   if ctx then
-    title = string.format("Ask Agent about %s:%d", ctx.file or "buffer", ctx.start_line)
+    local where = (ctx.file or "buffer") .. ":" .. ctx.start_line
     if ctx.end_line ~= ctx.start_line then
-      title = title .. "-" .. ctx.end_line
+      where = where .. "-" .. ctx.end_line
     end
+    title = title .. (revises and (" (" .. vim.fs.basename(where) .. ")") or (" about " .. where))
   end
   prompt(title, question, function(text)
     s:ask(text, ctx or nil)
@@ -325,6 +329,27 @@ function M.goto_change()
   require("sherpa.nav").show(p.bufnr, require("sherpa.proposal").first_line(p), true)
 end
 
+--- Go to another edit of the change under review, also while it is edited in place.
+--- @param by integer 1 is the next one, -1 the one before
+function M.jump(by)
+  local s = need_session()
+  if not s then
+    return
+  end
+  local p = s.proposal
+  if not p then
+    return notify("there is no change under review with edits to go to")
+  elseif p.stale then
+    return notify("the change is stale. Undo your edits in " .. p.rel .. " or use :Sherpa next to regenerate it")
+  end
+  local edits = require("sherpa.proposal").edits(p, s.editing and vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false))
+  if #edits == 0 then
+    return notify("nothing differs from the file any more")
+  end
+  local at = require("sherpa.nav").jump(p.bufnr, edits, by)
+  vim.api.nvim_echo({ { string.format("Agent: edit %d of %d in %s", at, #edits, p.rel) } }, false, {})
+end
+
 function M.back()
   if not require("sherpa.nav").back() then
     notify("nothing to jump back to", vim.log.levels.INFO)
@@ -399,6 +424,12 @@ M.subcommands = {
   cancel = M.cancel,
   stop = M.stop,
   ["goto"] = M.goto_change,
+  next_edit = function()
+    M.jump(vim.v.count1)
+  end,
+  prev_edit = function()
+    M.jump(-vim.v.count1)
+  end,
   back = M.back,
   follow = function(a)
     M.follow(a.text)

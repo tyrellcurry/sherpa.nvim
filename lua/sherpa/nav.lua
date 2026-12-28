@@ -26,7 +26,11 @@ end
 --- Pick the window used to show code: never a float, the panel or a Sherpa scratch window.
 function M.editor_win(prefer_buf)
   local wins = vim.api.nvim_tabpage_list_wins(0)
+  local here = vim.api.nvim_get_current_win()
   if prefer_buf then
+    if M.is_code_win(here) and vim.api.nvim_win_get_buf(here) == prefer_buf then
+      return here
+    end
     for _, w in ipairs(wins) do
       if M.is_code_win(w) and vim.api.nvim_win_get_buf(w) == prefer_buf then
         return w
@@ -97,6 +101,11 @@ end
 function M.show(buf, line, focus)
   local win = M.editor_win(buf)
   push(win)
+  if focus then
+    vim.api.nvim_win_call(win, function()
+      vim.cmd("normal! m'") -- <C-o> goes back as well
+    end)
+  end
   if vim.api.nvim_win_get_buf(win) ~= buf then
     vim.api.nvim_win_set_buf(win, buf)
   end
@@ -106,6 +115,39 @@ function M.show(buf, line, focus)
     vim.api.nvim_set_current_win(win)
   end
   return win
+end
+
+--- Go to one of `edits` in buf, counted from the cursor there and around the ends.
+--- @param by integer how many edits to go down, or up when it is negative
+--- @return integer index of the edit
+function M.jump(buf, edits, by)
+  local win = M.editor_win(buf)
+  local from = vim.api.nvim_win_get_buf(win) == buf and vim.api.nvim_win_get_cursor(win)[1] or 0
+  if from == 0 and by < 0 then
+    from = math.huge
+  end
+  local at = by > 0 and 0 or #edits + 1
+  for i, e in ipairs(edits) do
+    if by > 0 and e.line <= from then
+      at = i
+    elseif by < 0 and e.line >= from then
+      at = i
+      break
+    end
+  end
+  at = (at + by - 1) % #edits + 1
+  local edit = edits[at]
+  win = M.show(buf, edit.line, true)
+  -- All of the edit is in view if it fits, with the lines that are only drawn.
+  local height = vim.api.nvim_win_get_height(win)
+  vim.cmd("normal! zv")
+  if vim.fn.winline() + edit.rows - 1 > height or vim.fn.winline() <= edit.above then
+    vim.cmd("normal! " .. (edit.rows < height / 2 and "zz" or "zt"))
+  end
+  if edit.above > 0 then
+    vim.fn.winrestview({ topline = 1, topfill = math.min(edit.above, height - 1) })
+  end
+  return at
 end
 
 --- Automatic follow for a fresh proposal. Returns false when it declined to move anything.

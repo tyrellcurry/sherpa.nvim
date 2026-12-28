@@ -223,14 +223,30 @@ function M.build(s, kind, extra)
     task = "The user asked for a revision of the proposal under review. Send a replacement for the same step.\n"
       .. "Requested revision: "
       .. extra.feedback
-    format = FORMATS.change
+    format = FORMATS.change .. '\nDo not use "done" in this turn.'
   elseif kind == "ask" then
-    task = "Answer the user's question. Do not propose changes in this turn.\nQuestion: " .. extra.question
+    format = FORMATS.answer
+    if extra.revises then
+      local plan = extra.revises == "plan"
+      task = string.format(
+        "The user wrote a message about the %s under review. First decide what it is:\n"
+          .. "- A question, or anything that could be one: answer it and propose nothing. If the answer is that the %s "
+          .. "should change, say so and let the user ask for it.\n"
+          .. "- A clear request for something different: send %s.\nMessage: %s",
+        plan and "plan" or "change",
+        plan and "plan" or "change",
+        plan and "the whole plan again with that request in it" or "a replacement for the change, for the same step",
+        extra.question
+      )
+      format = "To answer:" .. format .. "\n\nTo do what was requested:\n"
+        .. (plan and FORMATS.plan or FORMATS.change .. '\nDo not use "done" in this turn.')
+    else
+      task = "Answer the user's question. Do not propose changes in this turn.\nQuestion: " .. extra.question
+    end
     local c = context_text(extra.context)
     if c then
-      task = task .. "\nThe question refers to " .. c
+      task = task .. "\nIt refers to " .. c
     end
-    format = FORMATS.answer
   elseif kind == "review" then
     task = "The user manually edited your proposal. Review their version. They keep final control, "
       .. "so give feedback only.\nTheir edit relative to your version:\n"
@@ -310,10 +326,12 @@ local allowed = {
 }
 
 --- Validate a parsed response for a request kind.
+--- @param extra table|nil what the request was made with
 --- @return string|nil err
-function M.validate(kind, obj)
+function M.validate(kind, obj, extra)
   local t = obj.type
-  if not allowed[kind][t] then
+  local revises = kind == "ask" and extra and extra.revises
+  if not allowed[kind][t] and not (revises and (t == revises or t == "decision")) then
     return string.format("unexpected response type %q for a %s request", tostring(t), kind)
   end
   if t == "plan" then
