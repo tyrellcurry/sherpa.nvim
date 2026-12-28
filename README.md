@@ -94,7 +94,7 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
    lines are shown as virtual lines below them. The file is not modified yet.
 7. Now choose:
    - `<leader>aa` accept: apply this change, then the agent prepares the next one
-   - `<leader>an` and `<leader>ap`: go to the next and the previous edit of the change
+   - `<leader>an` and `<leader>ap`: go to the next and the previous chunk of the change
    - `<leader>aq` ask or revise: about the current line, or about a visual selection. A
      question gets an answer, a request for something different gets a new proposal
    - `<leader>ae` edit: change the proposal yourself, right in the file. Press
@@ -117,8 +117,8 @@ mapped are left alone and listed by `:checkhealth sherpa`.
 | `<leader>as` | `:Sherpa start [goal]`  | Start a session                                                |
 | `<leader>aa` | `:Sherpa accept`        | Move forward: accept the plan or the change, answer a pending decision, or continue after a pause |
 | `<leader>aq` | `:Sherpa ask [text]`    | Ask about the current line, or the selection in visual mode, or say what should be different in the plan or the change |
-| `<leader>an` | `:Sherpa next_edit`     | Go to the next edit of the change under review, `2<leader>an` to the one after it |
-| `<leader>ap` | `:Sherpa prev_edit`     | Go to the previous edit                                        |
+| `<leader>an` | `:Sherpa next_chunk`    | Go to the next chunk of the change under review, `2<leader>an` to the one after it |
+| `<leader>ap` | `:Sherpa prev_chunk`    | Go to the previous chunk                                       |
 | `<leader>ae` | `:Sherpa edit`          | Toggle edit mode: edit the proposal in place, again to finish  |
 | `<leader>ad` | `:Sherpa discard`       | Drop the proposal or the plan, nothing is applied              |
 | `<leader>ac` | `:Sherpa cancel`        | Kill the running agent turn                                    |
@@ -168,7 +168,7 @@ top down:
   is here and not in Comms:
   - **Planned Tasks**: the whole scope as short numbered tasks, with `✓` for done, `▶`
     for the current one and `○` for the rest, and the step you are on.
-  - **Sherpa Commands**: the keys that apply right now.
+  - **Commands**: the keys that apply right now.
   - **Status**: always at the bottom, in a rule like the ones of the titles, for example `Status  ● planning (22s)` while the agent works or `Status  ■ waiting for you: review the plan` when it is your turn.
     A stale proposal, a refused Nuke, edit mode and explore mode are noted
     right above it.
@@ -215,7 +215,7 @@ While a proposed plan waits for you, the list starts with task 0:
   ○ 2. Update tests
   ○ 3. Final Review
 
-  Sherpa Commands
+  Commands
   <leader>aa accept plan  <leader>aq ask or revise
   <leader>ax exit
 
@@ -339,8 +339,8 @@ under the title.
   new proposal is not applied either, and never replaces one that you edited by hand while the
   agent was working. Everything goes into the shared conversation, so follow-up questions
   and later changes see it. When nothing is under review, a message is always a question.
-- **Jump between edits.** `<leader>an` and `<leader>ap` go through the edits of the change,
-  around the ends of the file, in the preview and in edit mode. They scroll until the whole edit is
+- **Jump between chunks.** `<leader>an` and `<leader>ap` go through the chunks of the change,
+  around the ends of the file, in the preview and in edit mode. They scroll until the whole chunk is
   in view and say which one it is. From the sidebar they take you to the code. `<C-o>` goes
   back.
 - **Edit mode.** `<leader>ae` puts the proposal into the real buffer, in the window
@@ -362,9 +362,11 @@ under the title.
   tabs, and any open Sherpa prompt, and put the cursor back in the code window you came
   from. Cancel and a refused Nuke leave everything as it is. After the end, `:Sherpa`
   starts a new session and `:Sherpa panel` shows the log of the last one.
-- **Follow and explore.** With follow mode on, a new change is shown in your editor
-  window only if you have not moved since you asked for it. If you moved, switched
-  windows, or are not in normal mode, nothing moves and you get a notification;
+- **Follow and explore.** With follow mode on, a new change is shown in your code
+  window if you have not moved there since you asked for it. The sidebar does not count: from
+  Comms or the Overview the file comes up in the code window and the focus stays where it
+  is. A dashboard or an empty window is always replaced. If you moved in your code, went to
+  another file, or are typing in it, nothing moves and you get a notification;
   `:Sherpa goto` takes you there when you are ready and `:Sherpa back` returns you
   to the exact previous view. With follow mode off nothing ever moves by itself.
 
@@ -433,7 +435,7 @@ Defaults:
 require("sherpa").setup({
   provider = "claude",            -- "claude", "codex", "fake", or your own entry
   timeout_ms = 300000,            -- per agent turn
-  follow = true,                  -- show new changes if you have not moved
+  follow = true,                  -- show new changes if you have not moved in your code
   write_on_accept = true,         -- write after accept unless the buffer had unsaved changes
   panel = {
     position = "right",           -- "right" sidebar, or "bottom"
@@ -480,7 +482,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 143 tests, isolated Neovim, no network, no agent
+make test                       # 146 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 SPEC=sidebar make test          # only tests/sidebar_spec.lua
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)

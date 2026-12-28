@@ -40,9 +40,9 @@ COMMANDS                                                    *sherpa-commands*
                          current line, or the range, is sent as context.
 :Sherpa revise [text]    Have the plan or the change revised, whatever the text
                          reads like.
-:Sherpa next_edit        Go to the next edit of the change under review, also in
+:Sherpa next_chunk       Go to the next chunk of the change under review, also in
                          edit mode, and around the end of the file.
-:Sherpa prev_edit        Go to the previous edit.
+:Sherpa prev_chunk       Go to the previous chunk.
 :Sherpa edit             Toggle edit mode, see |sherpa-edit|.
 :Sherpa discard          Drop the change or the plan. Nothing is applied.
 :Sherpa cancel           Kill the running agent turn.
@@ -58,7 +58,10 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa replan [reason]  Plan the remaining work again. Done steps are kept.
 :Sherpa goto             Jump to the change under review.
 :Sherpa back             Jump back to the view before the last jump.
-:Sherpa follow [on|off]  Set or toggle follow mode.
+:Sherpa follow [on|off]  Set or toggle follow mode. When it is on, a new change
+                         is shown in the code window unless you moved there
+                         while the agent worked. Moving in the sidebar does
+                         not count, and the focus stays where it is.
 :Sherpa stop             End the session at once. Accepted changes stay and the
                          sidebar closes.
 :Sherpa status           Print the session state.
@@ -74,10 +77,10 @@ With the default prefix `<leader>a`:
     <leader>aa  accept       <leader>ad  discard
     <leader>aq  ask or       <leader>ac  cancel the agent
                 revise (n, x)
-    <leader>an  next edit    <leader>ap  previous edit
+    <leader>an  next chunk   <leader>ap  previous chunk
     <leader>ax  exit
 
-A count before <leader>an or <leader>ap goes that many edits further.
+A count before <leader>an or <leader>ap goes that many chunks further.
 
 Nothing else is mapped. The other commands have no default key; map them
 yourself if you want one. Keys that are already mapped when setup() runs are
@@ -102,7 +105,7 @@ A full height split on the right made of two ordinary windows. From the top:
     Comms               the scrollable conversation, the upper 60 percent
     Overview            the lower 40 percent, whatever is in it:
       Planned Tasks     the whole scope as short numbered tasks
-      Sherpa Commands   the keys that apply right now
+      Commands          the keys that apply right now
       Status            the live state, always at the bottom, in a rule
                         like the titles: "─ Status  ● planning (22s) ───"
 
@@ -193,7 +196,7 @@ EXIT                                                            *sherpa-exit*
 about work that would be lost. Sessions are not saved.
 
     Cancel        Keep the session running.
-    Save & Exit   End the session. Accepted changes stay and are saved, except
+    Save & Exit   End the session. Accepted changes are saved, except
                   in buffers that also hold unsaved edits of yours.
     Nuke          End the session. All changes it made are discarded: the
                   accepted ones are taken back out of your files.
