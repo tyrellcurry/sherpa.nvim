@@ -85,6 +85,17 @@ function M.setup_highlights()
   set("SherpaCode", { fg = special.fg, bg = fill, ctermfg = special.ctermfg, ctermbg = menu.ctermbg })
   set("SherpaReverse", { reverse = true, cterm = { reverse = true } })
   set("SherpaCodeBlock", { bg = fill, ctermbg = menu.ctermbg })
+  -- The border of a dialog, with the colors of the theme but always on the background of the
+  -- dialog itself.
+  for name, from in pairs({ SherpaFloatBorder = "FloatBorder", SherpaFloatTitle = "FloatTitle", SherpaFloatKey = "FloatFooter" }) do
+    local d = hl(from)
+    set(name, {
+      fg = d.reverse and d.bg or d.fg,
+      ctermfg = d.ctermfg,
+      bold = d.bold,
+      italic = d.italic,
+    })
+  end
   set("SherpaEditSign", { fg = orange, bold = true })
   set("SherpaUserEdit", { bg = blend(orange, 0.16) })
   set("SherpaEditBadge", { fg = dark, bg = orange, bold = true })

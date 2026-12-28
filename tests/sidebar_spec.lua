@@ -669,9 +669,9 @@ T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in c
   local seen = {}
   local function float(open, want)
     open()
-    local cfg = api.nvim_win_get_config(0)
-    T.eq(" " .. want .. " ", cfg.title[1][1])
-    vim.list_extend(seen, api.nvim_buf_get_lines(0, 0, -1, false))
+    local dialog = H.dialog()
+    T.eq(want, dialog.title)
+    vim.list_extend(seen, dialog.lines)
     keys("<Esc>")
     vim.wait(10)
   end

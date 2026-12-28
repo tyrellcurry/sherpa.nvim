@@ -2,28 +2,149 @@
 --- cursor is back in the window the user came from.
 local M = {}
 
-local function open_float(lines, opts)
+local ns = vim.api.nvim_create_namespace("sherpa_input")
+
+-- A dialog is two windows on top of each other. The one below draws the border as text,
+-- with the title and the keys in its line, and has room on both sides of it. That cannot be
+-- done with the border of a window: it has no padding, and the colors of a title come from
+-- groups that often have a background of their own. The one above has the text.
+
+--- The keys of a dialog as { text, group } pieces, as many as there is room for.
+--- @param keys table list of { key, what it does }
+local function footer_pieces(keys, room)
+  local out, used = {}, 0
+  for _, k in ipairs(keys) do
+    local gap = #out > 0 and "   " or " "
+    local width = vim.api.nvim_strwidth(gap .. k[1] .. " " .. k[2])
+    if used + width + 1 > room then
+      break
+    end
+    out[#out + 1] = { gap }
+    out[#out + 1] = { k[1], "SherpaFloatKey" }
+    out[#out + 1] = { " " .. k[2] }
+    used = used + width
+  end
+  if #out > 0 then
+    out[#out + 1] = { " " }
+    used = used + 1
+  end
+  return out, used
+end
+
+--- Draw the border of a dialog into `buf`.
+--- @param size table { width, height } of the window, and { x, y }: the room outside the border
+local function draw_frame(buf, size, opts)
+  local line = size.width - 2 * size.x - 2 -- between the corners
+  local lines, marks = {}, {}
+  --- A row of the border made of pieces, in the color of the border where they have none.
+  local function row(pieces)
+    local text = string.rep(" ", size.x)
+    for _, p in ipairs(pieces) do
+      marks[#marks + 1] = { #lines, #text, #text + #p[1], p[2] }
+      text = text .. p[1]
+    end
+    lines[#lines + 1] = text
+  end
+  local B = "SherpaFloatBorder"
+  for _ = 1, size.y do
+    lines[#lines + 1] = ""
+  end
+  local title, cut = opts.title, opts.title
+  while vim.api.nvim_strwidth(title) > line - 4 and cut ~= "" do
+    cut = vim.fn.strcharpart(cut, 0, vim.fn.strcharlen(cut) - 1)
+    title = cut .. "…"
+  end
+  row({ { "╭─", B }, { " " .. title .. " ", "SherpaFloatTitle" }, { string.rep("─", line - 3 - vim.api.nvim_strwidth(title)) .. "╮", B } })
+  for _ = 1, size.height - 2 * size.y - 2 do
+    row({ { "│", B }, { string.rep(" ", line) }, { "│", B } })
+  end
+  local pieces, used = footer_pieces(opts.footer, line - 2)
+  table.insert(pieces, 1, { "╰" .. string.rep("─", line - 1 - used), B })
+  pieces[#pieces + 1] = { "─╯", B }
+  row(pieces)
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable = false
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  for _, m in ipairs(marks) do
+    if m[4] then
+      vim.api.nvim_buf_set_extmark(buf, ns, m[1], m[2], { end_col = m[3], hl_group = m[4] })
+    end
+  end
+end
+
+local function scratch(name)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.b[buf].sherpa = true
+  vim.b[buf][name] = true
   vim.bo[buf].bufhidden = "wipe"
+  return buf
+end
+
+--- @param opts table { title, footer, height, hang }. Without a height it is as high as its text.
+local function open_float(lines, opts)
+  local buf, frame_buf = scratch("sherpa_dialog"), scratch("sherpa_frame")
+  if opts.hang then
+    vim.bo[buf].formatlistpat = opts.hang
+  end
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  local width = math.min(math.max(50, opts.width or 76), vim.o.columns - 4)
-  local height = math.min(opts.height, vim.o.lines - 6)
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "editor",
-    width = width,
-    height = height,
-    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
-    col = math.floor((vim.o.columns - width) / 2),
-    style = "minimal",
-    border = "rounded",
-    title = " " .. opts.title .. " ",
-    title_pos = "left",
-    footer = opts.footer and (" " .. opts.footer .. " ") or nil,
-    footer_pos = opts.footer and "right" or nil,
+  local win, frame
+
+  --- Both windows for `rows` rows of text. The padding gives way on a small screen.
+  local function layout(rows)
+    local columns, screen = vim.o.columns, vim.o.lines - vim.o.cmdheight
+    local x = columns >= 70 and 2 or 1
+    local y = screen >= rows + 8 and 1 or 0
+    local width = math.max(1, math.min(76, columns - 4 * x - 4))
+    local height = math.max(1, math.min(rows, screen - 4 * y - 2))
+    local size = { width = width + 4 * x + 2, height = height + 4 * y + 2, x = x, y = y }
+    local row = math.max(0, math.floor((screen - size.height) / 2))
+    local col = math.max(0, math.floor((columns - size.width) / 2))
+    local function at(w, h, r, c, z)
+      return { relative = "editor", width = w, height = h, row = r, col = c, zindex = z }
+    end
+    return size, at(size.width, size.height, row, col, 60), at(width, height, row + 2 * y + 1, col + 2 * x + 1, 61)
+  end
+  local function place()
+    local _, _, cfg = layout(opts.height or #lines)
+    vim.api.nvim_win_set_config(win, cfg)
+    local size, back, front = layout(opts.height or vim.api.nvim_win_text_height(win, {}).all)
+    draw_frame(frame_buf, size, opts)
+    vim.api.nvim_win_set_config(frame, back)
+    vim.api.nvim_win_set_config(win, front)
+  end
+
+  local _, back, front = layout(opts.height or #lines)
+  local shared = { style = "minimal", border = "none" }
+  frame = vim.api.nvim_open_win(frame_buf, false, vim.tbl_extend("error", back, shared, { focusable = false }))
+  win = vim.api.nvim_open_win(buf, true, vim.tbl_extend("error", front, shared))
+  vim.wo[frame].wrap = false
+  local wo = vim.wo[win]
+  wo.wrap, wo.linebreak = true, true
+  wo.showbreak = "NONE" -- wrapped text is the same text, it needs no marker
+  wo.breakindent, wo.breakindentopt = true, "list:-1"
+  place()
+
+  local group = vim.api.nvim_create_augroup("SherpaDialog" .. win, { clear = true })
+  vim.api.nvim_create_autocmd("VimResized", {
+    group = group,
+    callback = function()
+      if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_is_valid(frame) then
+        place()
+      end
+    end,
   })
-  vim.wo[win].wrap = true
-  vim.wo[win].linebreak = true
+  -- However the dialog is closed, its frame goes with it.
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = group,
+    pattern = tostring(win),
+    callback = function()
+      vim.api.nvim_del_augroup_by_id(group)
+      if vim.api.nvim_win_is_valid(frame) then
+        vim.api.nvim_win_close(frame, true)
+      end
+    end,
+  })
   return buf, win
 end
 
@@ -65,7 +186,7 @@ function M.text(opts, on_submit)
   local buf, win = open_float({ "" }, {
     title = opts.title,
     height = 4,
-    footer = "<CR> send  <C-j> newline  <Esc> cancel",
+    footer = { { "<CR>", "send" }, { "<C-j>", "newline" }, { "<Esc>", "cancel" } },
   })
   no_completion(buf)
   vim.bo[buf].filetype = "sherpa_prompt"
@@ -101,7 +222,7 @@ function M.choose(opts, on_choice)
   local row_to_option = {}
   for i, o in ipairs(opts.options) do
     lines[#lines + 1] = string.format(
-      " %d. %s%s%s",
+      "%d. %s%s%s",
       i,
       o.label,
       o.detail and o.detail ~= "" and (": " .. o.detail) or "",
@@ -111,8 +232,7 @@ function M.choose(opts, on_choice)
   end
   local buf, win = open_float(lines, {
     title = "Agent needs a decision",
-    height = #lines + 1,
-    footer = "1-9 or <CR> choose  c custom answer  q decide later",
+    footer = { { "1-9 or <CR>", "choose" }, { "c", "custom answer" }, { "q", "decide later" } },
   })
   vim.bo[buf].modifiable = false
   vim.api.nvim_win_set_cursor(win, { first + (opts.recommended or 1) - 1, 0 })
@@ -209,39 +329,43 @@ end
 --- info: { busy, proposal, editing, steps, files }
 function M.exit(info, on_choice)
   local n = info.steps
-  local changes = n == 0 and "nothing was accepted yet"
-    or string.format("%d change%s in %d file%s", n, n == 1 and "" or "s", info.files, info.files == 1 and "" or "s")
-  local lines = { "" }
+  local lines = {
+    "Sessions are not saved. Exiting loses the plan progress, the conversation, and any work that is not accepted yet.",
+    "",
+  }
   if info.busy then
-    lines[#lines + 1] = " ! The agent is running and will be stopped."
+    lines[#lines + 1] = "! The agent is running and will be stopped."
   end
   if info.editing then
-    lines[#lines + 1] = " ! Your hand edits to the proposal are not accepted and will be lost."
+    lines[#lines + 1] = "! Your hand edits to the proposal are not accepted and will be lost."
   elseif info.proposal then
-    lines[#lines + 1] = " ! The proposal under review is not applied and will be lost."
+    lines[#lines + 1] = "! The proposal under review is not applied and will be lost."
   end
-  lines[#lines + 1] = " Accepted so far: " .. changes .. "."
+  if lines[#lines] ~= "" then
+    lines[#lines + 1] = ""
+  end
+  lines[#lines + 1] = "Accepted changes: " .. (n == 0 and "none yet" or string.format("%d in %d file%s", n, info.files, info.files == 1 and "" or "s"))
   lines[#lines + 1] = ""
   local first, ids = #lines + 1, {}
   local function option(id, text)
     lines[#lines + 1] = text
     ids[#ids + 1] = id
   end
-  option("cancel", "   Cancel        Keep working.")
-  option("keep", "   Save & Exit   Save accepted changes and exit.")
-  option("nuke", "   Nuke          Undo session changes and exit.")
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = " Nuke preserves unrelated edits and stops on conflicts."
+  option("cancel", " Cancel        Keep the session running.")
+  option("keep", " Save & Exit   End the session. Accepted changes stay and are saved.")
+  option("nuke", " Nuke          End the session. All changes it made are discarded.")
+  vim.list_extend(lines, {
+    "",
+    "Nuke takes every accepted change of this session back out of your files. Your own edits stay. If one overlaps a session change, nothing is discarded and the session goes on.",
+  })
 
   local buf, win = open_float(lines, {
     title = "Exit this Agent session?",
-    width = 72,
-    height = #lines + 1,
-    footer = "j/k or Up/Down select  <CR> confirm  <Esc> cancel",
+    footer = { { "j/k or Up/Down", "select" }, { "<CR>", "confirm" }, { "<Esc>", "cancel" } },
+    hang = [[^ \S.\{-}\s\{3,}]], -- what an option does wraps under itself
   })
-  local ns = vim.api.nvim_create_namespace("sherpa_input")
   for i, l in ipairs(lines) do
-    if l:sub(1, 2) == " !" then
+    if l:sub(1, 1) == "!" then
       vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { line_hl_group = "WarningMsg" })
     end
   end

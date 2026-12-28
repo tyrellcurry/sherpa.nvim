@@ -56,20 +56,19 @@ T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", 
   for _, how in ipairs({ "<Esc>", "<CR>", "jjkk<CR>", "jj<Esc>" }) do
     keys(" ax")
     T.ok(in_float(), "dialog opened")
-    local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-    T.ok(text:find("The proposal under review is not applied and will be lost", 1, true))
-    T.ok(text:find("Accepted so far: 1 change in 1 file.", 1, true))
     T.eq({
+      "Sessions are not saved. Exiting loses the plan progress, the conversation, and any work that is not accepted yet.",
       "",
-      " ! The proposal under review is not applied and will be lost.",
-      " Accepted so far: 1 change in 1 file.",
+      "! The proposal under review is not applied and will be lost.",
       "",
-      "   Cancel        Keep working.",
-      "   Save & Exit   Save accepted changes and exit.",
-      "   Nuke          Undo session changes and exit.",
+      "Accepted changes: 1 in 1 file",
       "",
-      " Nuke preserves unrelated edits and stops on conflicts.",
-    }, api.nvim_buf_get_lines(0, 0, -1, false))
+      " Cancel        Keep the session running.",
+      " Save & Exit   End the session. Accepted changes stay and are saved.",
+      " Nuke          End the session. All changes it made are discarded.",
+      "",
+      "Nuke takes every accepted change of this session back out of your files. Your own edits stay. If one overlaps a session change, nothing is discarded and the session goes on.",
+    }, H.dialog().lines)
     T.ok(api.nvim_get_current_line():find("Cancel", 1, true), "Cancel is selected first")
     keys(how)
     vim.wait(30)
@@ -135,13 +134,88 @@ T.test("exit: the dialog only moves between the three choices", function()
   vim.cmd("doautocmd CursorMoved")
   T.eq("Save & Exit", selected(), "a cursor moved in any other way is put back")
 
-  local footer = api.nvim_win_get_config(win).footer[1][1]
-  T.eq(" j/k or Up/Down select  <CR> confirm  <Esc> cancel ", footer)
+  T.eq("j/k or Up/Down select   <CR> confirm   <Esc> cancel", H.dialog().keys)
   keys("<Esc>")
   vim.wait(30)
   T.eq(false, api.nvim_win_is_valid(win))
   T.eq("change_review", s.state)
   T.ok(s.proposal)
+end)
+
+T.test("dialogs: padded on both sides of the border, at every size, and gone as a whole", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  vim.o.showbreak = "> "
+  local question = "Which test runner should the new tests use? The repo has both configured, and they do not work with each other."
+  local decision = { type = "decision", question = question, options = { { label = "A", detail = ("long "):rep(30) }, { label = "B" } } }
+  local s = H.to_change({ plan = { H.plan }, step = { decision } })
+  local opens = {
+    [question:sub(1, 5)] = sherpa.decide,
+    Sessi = sherpa.exit,
+    [""] = function()
+      sherpa.ask(nil, false)
+    end,
+  }
+  for start, open in pairs(opens) do
+    for _, size in ipairs({ { 160, 50, 2, 1 }, { 80, 40, 2, 1 }, { 60, 40, 1, 1 }, { 80, 12, 2, 0 }, { 24, 12, 1, 0 } }) do
+      -- Opened at this size, and then also resized to it.
+      for _, first in ipairs({ size, { 100, 45 } }) do
+        vim.o.columns, vim.o.lines = first[1], first[2]
+        open()
+        vim.o.columns, vim.o.lines = size[1], size[2]
+        vim.cmd("doautocmd VimResized")
+        local what = string.format("%q at %dx%d", start, size[1], size[2])
+        local d = H.dialog()
+        T.eq(start, d.lines[1]:sub(1, 5), what)
+        local text, frame = api.nvim_win_get_config(d.win), api.nvim_win_get_config(d.frame)
+        local x, y = size[3], size[4]
+        T.eq({ 2 * x + 1, 2 * y + 1 }, { text.col - frame.col, text.row - frame.row }, what .. ": the room at the top left")
+        T.eq({ 4 * x + 2, 4 * y + 2 }, { frame.width - text.width, frame.height - text.height }, what .. ": and as much on the other sides")
+        T.ok(frame.row + frame.height < size[2] and frame.col + frame.width <= size[1], what .. ": it fits on the screen")
+        T.ok(text.zindex > frame.zindex and not frame.focusable, what)
+        for _, r in ipairs(d.rows) do
+          T.eq(frame.width - x, api.nvim_strwidth(r), what .. ": a straight border: " .. r)
+        end
+        T.eq(frame.height - 2 * y, #d.rows, what)
+        if size[2] >= 40 and start ~= "" then
+          T.eq(api.nvim_win_text_height(d.win, {}).all, text.height, what .. ": all of the text is in view")
+        end
+        T.eq("NONE", vim.wo[d.win].showbreak)
+        if first == size then
+          keys("<Esc>")
+          vim.cmd.stopinsert()
+          vim.wait(10)
+          pcall(api.nvim_win_close, d.win, true)
+        else
+          vim.cmd("close!") -- not one of its own keys
+        end
+        T.eq({ false, false }, { api.nvim_win_is_valid(d.win), api.nvim_win_is_valid(d.frame) }, what)
+      end
+    end
+  end
+  vim.o.showbreak = ""
+  T.eq("decision", s.state)
+end)
+
+T.test("dialogs: the title and the keys have the background of the dialog in every theme", function()
+  sherpa.setup({ mappings = false })
+  local names = { "FloatTitle", "FloatFooter", "FloatBorder" }
+  local ours = { "SherpaFloatTitle", "SherpaFloatKey", "SherpaFloatBorder" }
+  local before = {}
+  for i, name in ipairs(names) do
+    before[name] = api.nvim_get_hl(0, { name = name })
+    api.nvim_set_hl(0, name, { fg = 0x100000 + i, bg = 0x202020, bold = true })
+    api.nvim_set_hl(0, ours[i], {})
+    vim.cmd("hi clear " .. ours[i])
+  end
+  sherpa.setup_highlights()
+  for i, name in ipairs(ours) do
+    local d = api.nvim_get_hl(0, { name = name, link = false })
+    T.eq({ 0x100000 + i, true, nil }, { d.fg, d.bold, d.bg }, name)
+  end
+  for name, def in pairs(before) do
+    api.nvim_set_hl(0, name, def)
+  end
 end)
 
 T.test("exit: the selected row is always told apart from the dialog", function()

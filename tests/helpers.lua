@@ -132,6 +132,38 @@ function H.status()
   end
 end
 
+--- A row of a border without its lines.
+local function bare(row)
+  for _, c in ipairs({ "╭", "╮", "╰", "╯", "─" }) do
+    row = row:gsub(c, "")
+  end
+  return vim.trim(row)
+end
+
+--- The open dialog: its text, and the title and the keys in its border.
+function H.dialog()
+  local win = vim.api.nvim_get_current_win()
+  if not vim.b[vim.api.nvim_win_get_buf(win)].sherpa_dialog then
+    return nil
+  end
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local buf = vim.api.nvim_win_get_buf(w)
+    if vim.b[buf].sherpa_frame then
+      local rows = vim.tbl_filter(function(l)
+        return l ~= ""
+      end, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+      return {
+        win = win,
+        frame = w,
+        rows = rows,
+        lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),
+        title = bare(rows[1]),
+        keys = bare(rows[#rows]),
+      }
+    end
+  end
+end
+
 --- Every window in any tab that shows a Sherpa buffer.
 function H.sherpa_wins()
   return vim.tbl_filter(function(w)
