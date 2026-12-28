@@ -9,8 +9,10 @@ that you can edit. Nothing is written until you accept it. You talk to the
 agent in a Message box next to your code. See README.md for installation and a
 walkthrough.
 
-    <leader>ss  start    <leader>sa  go on: accept, review, answer
-                         <leader>sq  exit
+    <leader>ss  start, then go to the Message box
+    <leader>sa  go on: accept, review, answer
+    <leader>sc  cancel, while the agent works
+    <leader>sq  exit
 
 Coming from an earlier version: |sherpa-migration|.
 
@@ -64,9 +66,11 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa start [goal]     Start a session in the current working directory.
                          Without a goal you write it in the Message box, and
                          no agent runs until you send it. In a session that is
-                         open: go to Chat, from any window, and show the
-                         sidebar again if it is hidden. The session, your
-                         draft and your place in Chat stay as they are.
+                         open: go to the Message box, from any window, and
+                         show the sidebar again if it is hidden. You are in
+                         Normal mode, where you left the cursor: |i| writes.
+                         The session, your draft and your place in Chat stay
+                         as they are.
 :[range]Sherpa chat [text]
                          Go to the Message box to write about the current line
                          or the range, or send [text] about it at once, see
@@ -85,7 +89,10 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa prev_chunk       Go to the previous chunk.
 :Sherpa discard          Drop the change or the plan. Nothing is applied. Asks
                          first when you edited it.
-:Sherpa cancel           Kill the running agent turn.
+:Sherpa cancel           Stop the running agent turn. What it still sends is
+                         ignored. The session, your draft, and the plan or the
+                         change under review with your edits stay as they are.
+                         <leader>sa then goes on from there.
 :Sherpa activity         Move into Chat, or back to the code when you are
                          already in it.
 :Sherpa panel            Show or hide the sidebar.
@@ -110,13 +117,15 @@ MAPPINGS                                                    *sherpa-mappings*
 
 With the default prefix `<leader>s`:
 
-    <leader>ss  start a session, or go to Chat in one that is open
+    <leader>ss  start a session, or go to the Message box of the open one
     <leader>sa  accept, see |:Sherpa|
+    <leader>sc  cancel what the agent is doing
     <leader>sq  exit, after a dialog
 
-setup() maps only <leader>ss. The other two are there while a session is
-open. The other commands have no default key; map them yourself if you want
-one: >lua
+setup() maps only <leader>ss. <leader>sa and <leader>sq are there while a
+session is open, and <leader>sc only while the agent works. It is taken away
+one second after the turn, so that a late press does not change your text. The
+other commands have no default key; map them yourself if you want one: >lua
     vim.keymap.set("n", "]s", "<Cmd>Sherpa next_chunk<CR>")
 <
 Keys that you have mapped are never replaced or removed, also when only one
@@ -129,12 +138,12 @@ CHAT                                                *sherpa-chat* *sherpa-ask*
                                                               *sherpa-message*
 The Message box is between Chat and the Overview for as long as the session is
 open, also after you send and while the agent works. It is an ordinary window
-with an ordinary buffer: go there with |CTRL-W_j| and |CTRL-W_k| or your own
-window mappings, and write with |i|. All modes, registers, undo and your
-mappings work as usual, and <Esc> only goes to Normal mode. It grows to eight
-rows. While it is empty it says what a message is for right now, and in Normal
-mode also "Press 'i' to write". In Insert mode the keys to send and for a new
-line are in its border. Its own keys:
+with an ordinary buffer: go there with <leader>ss from anywhere, or with
+|CTRL-W_j| and |CTRL-W_k| or your own window mappings, and write with |i|. All
+modes, registers, undo and your mappings work as usual, and <Esc> only goes to
+Normal mode. It grows to eight rows. While it is empty it says what a message
+is for right now, and in Normal mode also "Press 'i' to write". In Insert mode
+the keys to send and for a new line are in its border. Its own keys:
 
     <CR>         send, in Insert and Normal mode. You stay in the box, in
                  Normal mode
@@ -203,6 +212,10 @@ A full height split on the right made of three ordinary windows. From the top:
       the commands      the keys that apply right now and what they do, in
                         one or two rows right above Status:
                         "<leader>sa accept the plan | <leader>sq exit"
+                        "<leader>ss Focus chat" is there unless the cursor is
+                        in the Message box, and "<leader>sc Cancel agent"
+                        only while the agent works. When there is no
+                        room for them, the pipes have no blanks around
       Status            the live state, always at the bottom, in a rule
                         like the titles: "─ Status  ● planning (22s) ───"
 
@@ -240,6 +253,9 @@ what it does right now, taken from the events of the CLI, for example "Reading
 project files", "Drafting plan" or "Reviewing changes". The bar is not a
 percentage. It is never part of the log and goes away when the turn or the
 session ends.
+
+"Plan proposed:", and "New plan proposed:" for one that replaces another, has
+a color of its own at the start of the message, see |sherpa-highlights|.
 
 Text the agent puts in backticks is drawn as code, and fenced blocks as code
 blocks, without the backticks. Unmatched and escaped backticks stay visible.
@@ -358,6 +374,9 @@ SherpaAdd, SherpaDelete, SherpaAddSign, SherpaDeleteSign, SherpaHint,
 SherpaTitle, SherpaStep, SherpaDivider, SherpaUser,
 SherpaAgent, SherpaAgentName, SherpaOk, SherpaBusy, SherpaWaiting,
 SherpaLoading, SherpaLoadingMuted.
+SherpaPlanProposed, how a proposed plan begins: DiagnosticWarn, or else the
+first of String, Function, Type and Title that differs from the text and the
+names in Chat.
 
 Prompts and dialogs, the colors of FloatBorder, FloatTitle and FloatFooter
 without their background:
@@ -387,7 +406,7 @@ From the version with <leader>a mappings and edit mode:
     <leader>ax      <leader>sq
     <leader>ae      not needed, edit the change where it is
     <leader>ad      `:Sherpa discard`, or say so in the chat
-    <leader>ac      `:Sherpa cancel`, or send a message
+    <leader>ac      <leader>sc, or send a message
     <leader>an ap   `:Sherpa next_chunk` and `:Sherpa prev_chunk`
 
 - With lazy.nvim replace the <leader>a entry in `keys`, see |sherpa-setup|.
@@ -397,12 +416,13 @@ From the version with <leader>a mappings and edit mode:
 - No model is passed to the CLI any more unless you choose one.
 - `:Sherpa ask` is `:Sherpa chat`. `:Sherpa edit` only goes to the change.
 
-From the version with <leader>sc:
+From the version with <leader>sc for the chat:
 
-- <leader>sc is not mapped any more. The Message box is always open: go to its
-  window and press |i|. For a selection use `:Sherpa chat`, see |sherpa-chat|.
+- <leader>sc cancels what the agent is doing, and is only mapped while it
+  works. The Message box is always open: go there with <leader>ss and press
+  |i|. For a selection use `:Sherpa chat`, see |sherpa-chat|.
 - <Esc> no longer closes the box, and after sending you stay in it.
-- <leader>ss in an open session goes to Chat.
+- <leader>ss in an open session goes to the Message box.
 - The Comms panel is called Chat. All commands have kept their names.
 
  vim:tw=78:ts=8:ft=help:norl:
