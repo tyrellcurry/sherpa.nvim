@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/sherpa.png" alt="Pixel art of two hikers under a windblown tree, looking at a sunset over the mountains, with the name sherpa.nvim" width="820">
+  <img src="assets/sherpa.png" alt="Pixel art of two hikers with backpacks on a cliff under a windblown tree, looking at a coral sunset over misty mountains, above the name sherpa.nvim" width="820">
 </p>
 
 <h1 align="center">sherpa.nvim</h1>
@@ -100,9 +100,9 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
    - `<leader>ad` discard, then `<leader>aa` to regenerate
 8. Repeat until every task has its changes. The agent then does the Final Review by
    itself, and the sidebar says `done` when it passes.
-9. `<leader>ax` ends the session. It asks first: Cancel, Exit and keep what you
-   accepted, or Nuke the session and take the accepted changes back out. Either
-   way the sidebar closes and you are back in your code.
+9. `<leader>ax` ends the session. It asks first: Cancel, Save & Exit to keep what you
+   accepted, or Nuke to take the accepted changes back out. Either way the sidebar
+   closes and you are back in your code.
 
 ## Commands and mappings
 
@@ -119,7 +119,7 @@ mapped are left alone and listed by `:checkhealth sherpa`.
 | `<leader>ae` | `:Sherpa edit`          | Toggle edit mode: edit the proposal in place, again to finish  |
 | `<leader>ad` | `:Sherpa discard`       | Drop the proposal or the plan, nothing is applied              |
 | `<leader>ac` | `:Sherpa cancel`        | Kill the running agent turn                                    |
-| `<leader>ax` | `:Sherpa exit`          | End the session, after a dialog (Cancel, Exit, Nuke)           |
+| `<leader>ax` | `:Sherpa exit`          | End the session, after a dialog (Cancel, Save & Exit, Nuke)    |
 
 Commands without a default key:
 
@@ -154,8 +154,10 @@ The sidebar is two ordinary windows in a full height split on the right. From th
 top down:
 
 - **Comms**: the conversation between `You` and the `Agent`: goals, plans, questions,
-  answers, decisions, proposals and errors. Each task starts with a header and a thin
-  rule. It scrolls, and it has the upper 60 percent of the height.
+  answers, decisions, proposals and errors. What you type is logged as you typed it, and
+  every other decision or command is one short `You` entry, such as "Accepted the plan."
+  or "Cancelled the agent." Moving around is not logged. Each task starts with a header
+  and a thin rule. It scrolls, and it has the upper 60 percent of the height.
 - **Overview**: the lower 40 percent, whatever is in it. All guidance on what to do next
   is here and not in Comms:
   - **Planned Tasks**: the whole scope as short numbered tasks, with `✓` for done, `▶`
@@ -165,8 +167,10 @@ top down:
     A stale proposal, a refused Nuke, edit mode and explore mode are noted
     right above it.
 
-The row under each title is always blank. Text scrolls away below it and never touches
-the title.
+There is one blank row under each title and one above the bottom border of Comms. Text
+scrolls away below them and never touches a border. When the empty line between two
+messages would end up next to one of them, Comms scrolls on by a row, so that the gap does
+not double.
 
 While the agent works, a bar moves under the last message, with what it is doing now:
 
@@ -265,15 +269,23 @@ yourself. Only options of the sidebar windows are set; your colorscheme groups, 
 global options and your code windows are not touched.
 
 Focus and scrolling work the way windows always do: `<C-w>l`, your own window
-mappings, the mouse, or `:Sherpa activity`. Inside the log, scroll with any normal
-motion. Long replies wrap at words and, for long paths, after a slash. A wrapped line is
-still one line of text, so yanking or searching a path works. `q`, or `:Sherpa activity` again, takes you back to
+mappings, the mouse, or `:Sherpa activity`. Long replies wrap at words and, for long
+paths, after a slash. `q`, or `:Sherpa activity` again, takes you back to
 where you came from. `<CR>` on the line that says where a change is waiting opens that
 file on the code side.
 
-The log follows new output only while its cursor is on the last line. If you
-scrolled back to read something, new output is appended without moving your view
-and the title shows `new below (G)`; go to the end to follow again.
+Both sections are read-only text that you can move through, select and yank as usual. `j`,
+`k`, `<Down>` and `<Up>` go by one displayed row, also inside a line that wraps and with a
+selection, and counts such as `5j` count displayed rows. Everything else is plain Neovim:
+`v`, `V`, `<C-v>`, `y`, `yy`, `/` and the rest. A wrapped line is still one line of text,
+so a yank has the reply as it was written, without breaks or padding in it, and searching
+a path works. After an operator `j` and `k` take whole lines, so `yj` yanks two whole
+lines and not two rows.
+
+The log follows new output only while its cursor is on the last line and nothing is
+selected in it. An update never moves a selection, and the list in the Overview waits with
+its changes until a selection there is over. If you scrolled back to read something, new
+output is appended without moving your view and the title shows `new below (G)`; go to the end to follow again.
 
 Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The text adapts
 to the width, and the width is remembered when you hide and show the sidebar. The
@@ -323,13 +335,13 @@ under the title.
   orange fill, updated as you type. Press `<leader>ae` again to finish: the buffer
   goes back to what it was, the preview shows your version, and the agent reviews
   it. The review is feedback only. Applying it still takes `<leader>aa`.
-- **Exit.** `<leader>ax` opens a dialog that says what would be lost, with three
-  choices: Cancel, Exit and Nuke. It starts on Cancel. `j`/`k` or Up/Down move the
-  highlighted row, `<CR>` confirms it and `<Esc>` cancels. There are no shortcuts for
+- **Exit.** `<leader>ax` opens a dialog with what was accepted so far, a warning for work
+  that would be lost, and three choices: Cancel, Save & Exit and Nuke. It starts on
+  Cancel. `j`/`k` or Up/Down move the highlighted row, `<CR>` confirms it and `<Esc>` cancels. There are no shortcuts for
   the choices, and leaving the dialog in any other way cancels too. The row has the
   selection color of your theme (`PmenuSel` or `Visual`), or reversed colors if those
   are too close to the background. Define `SherpaSelection` to choose it yourself.
-  Exit ends the session and keeps every accepted change. Nuke ends it and takes the
+  Save & Exit ends the session and keeps every accepted change. Nuke ends it and takes the
   accepted changes back out. Both close the sidebar, its copies in other splits and
   tabs, and any open Sherpa prompt, and put the cursor back in the code window you came
   from. Cancel and a refused Nuke leave everything as it is. After the end, `:Sherpa`
@@ -377,7 +389,7 @@ Edit mode temporarily holds unaccepted text in a real buffer, so it is fenced in
 
 ### Exit and Nuke
 
-- Exit keeps accepted changes. Buffers that only hold accepted changes are saved.
+- Save & Exit keeps accepted changes. Buffers that only hold accepted changes are saved.
   A buffer that also holds unsaved edits of yours is never written for you; a
   notification and the log name it.
 - Once a session has ended, nothing it still had in flight can open the sidebar
@@ -395,7 +407,7 @@ Edit mode temporarily holds unaccepted text in a real buffer, so it is fenced in
   a line a session change also touches or sits next to, a file is gone, the
   file on disk and its buffer disagree) the whole Nuke is refused, nothing at
   all is changed, the reasons are listed, and the session keeps running. Fix them
-  by hand, or use Exit.
+  by hand, or use Save & Exit.
 
 ## Configuration
 
@@ -452,7 +464,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 121 tests, isolated Neovim, no network, no agent
+make test                       # 136 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 SPEC=sidebar make test          # only tests/sidebar_spec.lua
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
@@ -489,6 +501,11 @@ The test run ignores your Neovim config and uses temporary XDG directories.
   starts to write its reply, and a custom `claude` command needs
   `--include-partial-messages` for that.
 - A second window that shows the Overview has no Status row and no blank row that stays.
+- Neovim always shows the line with the cursor to its end. When `j` enters a long paragraph
+  at the bottom of Comms, the cursor moves by one row but the whole paragraph scrolls in.
+- A paragraph that is taller than Comms has no blank row above it while its first row is at
+  the top, because Neovim cannot leave one there.
+- Status, and the commands under a long plan, are pinned and cannot be selected.
 - Comms is wrapped for the sidebar window. In a second window that shows it at another
   width, long lines can have gaps in them.
 - That tasks are grouped by area is up to the agent. Sherpa only merges test tasks and

@@ -89,7 +89,8 @@ A full height split on the right made of two ordinary windows. From the top:
       Status            the live state, always at the bottom, in a rule
                         like the titles: "─ Status  ● planning (22s) ───"
 
-The row under each title is always blank, also when the text below it scrolls.
+There is one blank row under each title and one above the bottom border of Comms,
+also when the text scrolls.
 
 While a proposed plan waits for you, the tasks start with
 "○ 0. Plan, waiting for your approval". It goes away when you accept the plan or
@@ -105,12 +106,14 @@ review finds issues the session pauses, and |:Sherpa| accept asks for a fix.
 
                                                         *sherpa-sidebar-comms*
 Comms is dialogue only: what you and the agent say, decisions, proposals and
-errors. Tool calls such as file reads, searches and commands are left out by
-event type for every provider, and so are messages that only announce them. The
-Status row says what the agent is busy with. A new goal is acknowledged at
-once by Sherpa itself, without an agent call. Every action and turn ends with one
-short message, which says "not applied yet" or "Applied". What to do next is in
-the Overview only.
+errors. What you type is logged as it is. Every other decision or command is
+one short entry of yours, such as "Accepted the plan." Moving around is not
+logged. Tool calls such as file reads, searches and commands are left out by
+event type for every provider, and so are messages that only announce them.
+The Status row says what the agent is busy with. A new goal is acknowledged at
+once by Sherpa itself, without an agent call. Every action and turn ends with
+one short message, which says "not applied yet" or "Applied". What to do next
+is in the Overview only.
 
 A moving bar under the last message means that the agent works. Next to it is
 what it does right now, taken from the events of the CLI, for example "Reading
@@ -135,7 +138,14 @@ Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
     q       back to the window you came from
     <CR>    open the file of the change named on this line (Comms)
 
-The log follows new output while its cursor is on the last line. When you have
+    j k     down and up by one displayed row, or [count] of them, in Normal
+            and Visual mode. <Down> and <Up> do the same.
+
+Both sections are read-only. Select, yank and search as usual: a line that wraps
+is one line of text. After an operator j and k take whole lines.
+
+The log follows new output while its cursor is on the last line and nothing is
+selected in it. Updates never move a selection. When you have
 scrolled back, new output does not move your view and the title shows that
 there is more below. Resize the sidebar like any window; the width is kept.
 The heights go back to 60 and 40 percent whenever the size changes and keep your
@@ -161,20 +171,20 @@ way, the original text, its unsaved state and its undo history are put back.
 ==============================================================================
 EXIT                                                            *sherpa-exit*
 
-`:Sherpa exit` opens a dialog. Sessions are not saved, so the dialog says what
-is lost: plan progress, the conversation, and work that is not accepted.
+`:Sherpa exit` opens a dialog. It says what was accepted so far and warns about
+work that would be lost. Sessions are not saved.
 
-    Cancel   Nothing happens.
-    Exit     End the session. Accepted changes stay and are saved, except in
-             buffers that also hold unsaved edits of yours.
-    Nuke     End the session and take the accepted changes back out.
+    Cancel        Nothing happens.
+    Save & Exit   End the session. Accepted changes stay and are saved, except
+                  in buffers that also hold unsaved edits of yours.
+    Nuke          End the session and take the accepted changes back out.
 
 It starts on Cancel. j and k, or <Down> and <Up>, move the highlighted row, <CR>
 confirms it and <Esc> cancels. There are no shortcuts for the choices.
 
-Exit, Nuke and |:Sherpa| stop close every Sherpa window and put the cursor back
-in the code. Cancel and a refused Nuke leave them as they are. `:Sherpa panel`
-shows the log of the ended session again.
+Save & Exit, Nuke and |:Sherpa| stop close every Sherpa window and put the
+cursor back in the code. Cancel and a refused Nuke leave them as they are.
+`:Sherpa panel` shows the log of the ended session again.
 
 The agent is stopped first in both cases. Nuke works from the snapshots taken
 at each accept and never from git. Edits that are not from the session are
