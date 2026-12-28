@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/sherpa.png" alt="Pixel art of two hikers with backpacks on a cliff under a windblown tree, looking at a coral sunset over misty mountains, above the name sherpa.nvim" width="820">
+  <img src="assets/sherpa.webp" alt="Pixel art of two hikers with backpacks on a cliff under a windblown tree, looking at a coral sunset over misty mountains, above the name sherpa.nvim" width="820">
 </p>
 
 <h1 align="center">sherpa.nvim</h1>
