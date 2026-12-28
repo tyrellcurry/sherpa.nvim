@@ -10,6 +10,7 @@ local protocol = require("sherpa.protocol")
 local provider = require("sherpa.provider")
 local proposal = require("sherpa.proposal")
 local diff = require("sherpa.diff")
+local dialogue = require("sherpa.dialogue")
 local edit = require("sherpa.edit")
 local rollback = require("sherpa.rollback")
 local panel = require("sherpa.panel")
@@ -115,9 +116,10 @@ function S:request(kind, extra)
 
   local req = { kind = kind, prompt = prompt, cwd = self.root, session = self, extra = extra }
   self.busy.handle = provider.run(req, {
-    on_activity = function(a)
-      if self.busy and self.busy.id == id then
-        self:log("activity", a.text, a.file and { file = a.file, line = a.line } or nil)
+    on_message = function(text)
+      if self.busy and self.busy.id == id and not dialogue.is_routine(text) then
+        self:say("agent", text)
+        self:log("agent", text)
       end
     end,
     on_done = function(err, text)
@@ -204,7 +206,6 @@ function S:set_plan(obj, keep_done)
   self.plan = { summary = type(obj.summary) == "string" and obj.summary or "", steps = steps, accepted = false }
   self.state = "plan_review"
   self.resume = nil
-  self:log("step", keep_done and "Plan (revised)" or "Plan")
   self:log("agent", "Plan proposed: " .. self.plan.summary)
   self:log("system", "Review the plan, then accept it or ask for a revision.")
 end
@@ -299,6 +300,7 @@ function S:start()
   nav.reset()
   panel.open()
   self:log("user", "Goal: " .. self.goal)
+  self:log("agent", dialogue.acknowledge(self.goal))
   self:request("plan")
 end
 

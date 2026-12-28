@@ -1,4 +1,5 @@
 local config = require("sherpa.config")
+local protocol = require("sherpa.protocol")
 local util = require("sherpa.util")
 
 local M = {}
@@ -7,34 +8,46 @@ local function str(v)
   return type(v) == "string" and v or nil
 end
 
-local function describe_tool(name, input, cwd)
-  input = type(input) == "table" and input or {}
-  local path = str(input.file_path) or str(input.path)
-  local shown = path and util.rel(cwd, util.realpath(path)) or nil
-  if name == "Read" then
-    return { text = "Read " .. (shown or "?"), file = path }
-  elseif name == "Grep" then
-    return { text = string.format("Grep %s%s", str(input.pattern) or "?", shown and (" in " .. shown) or "") }
-  elseif name == "Glob" then
-    return { text = "Glob " .. (str(input.pattern) or "?") }
+--- True for text that carries the JSON reply, which the session shows in its own way.
+local function is_reply(text)
+  local obj = protocol.parse(text)
+  return (obj and type(obj.type) == "string") or vim.trim(text):sub(1, 1) == "{"
+end
+
+--- Tells what the agent says along the way from its reply. The last text of a turn is
+--- the reply, so a text is held back until the turn goes on after it.
+local function messages()
+  local held
+  local M = {}
+  function M.release(emit)
+    if held and not is_reply(held) then
+      emit(vim.trim(held))
+    end
+    held = nil
   end
-  return { text = tostring(name) }
+  function M.add(text, emit)
+    M.release(emit)
+    held = text
+  end
+  --- The turn failed: there is no reply, unless the text is the error itself.
+  function M.failed(err, emit)
+    if held and vim.trim(held) == vim.trim(err) then
+      held = nil
+    end
+    M.release(emit)
+  end
+  return M
 end
 
-local function looks_like_payload(text)
-  local t = vim.trim(text)
-  return t:sub(1, 1) == "{" or t:sub(1, 3) == "```"
-end
-
-local function first_line(text)
-  return util.truncate(vim.split(vim.trim(text), "\n", { plain = true })[1], 160)
-end
-
+-- A parser reads the event stream of one CLI. Only what the agent says is passed on,
+-- as emit(text). Tool calls, tool results, reasoning and progress are other event types
+-- and are dropped here.
 M.parsers = {}
 
 --- `claude -p --output-format stream-json --verbose`
-function M.parsers.claude(cwd)
+function M.parsers.claude()
   local final, last_text, err
+  local said = messages()
   return {
     line = function(line, emit)
       local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
@@ -43,13 +56,11 @@ function M.parsers.claude(cwd)
       end
       if ev.type == "assistant" and type(ev.message) == "table" and type(ev.message.content) == "table" then
         for _, c in ipairs(ev.message.content) do
-          if c.type == "tool_use" then
-            emit(describe_tool(c.name, c.input, cwd))
-          elseif c.type == "text" and str(c.text) then
+          if c.type == "text" and str(c.text) then
             last_text = c.text
-            if not looks_like_payload(c.text) then
-              emit({ text = first_line(c.text) })
-            end
+            said.add(c.text, emit)
+          elseif c.type == "tool_use" then
+            said.release(emit)
           end
         end
       elseif ev.type == "result" then
@@ -60,7 +71,10 @@ function M.parsers.claude(cwd)
         end
       end
     end,
-    finish = function()
+    finish = function(emit)
+      if err then
+        said.failed(err, emit)
+      end
       return final or last_text, err
     end,
   }
@@ -69,6 +83,7 @@ end
 --- `codex exec --json`
 function M.parsers.codex()
   local last_text, err
+  local said = messages()
   return {
     line = function(line, emit)
       local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
@@ -76,18 +91,17 @@ function M.parsers.codex()
         return
       end
       local item = type(ev.item) == "table" and ev.item or nil
-      if ev.type == "item.started" and item and item.type == "command_execution" then
-        emit({ text = "$ " .. util.truncate(str(item.command) or "?", 160) })
-      elseif ev.type == "item.completed" and item and item.type == "agent_message" and str(item.text) then
+      if ev.type == "item.completed" and item and item.type == "agent_message" and str(item.text) then
         last_text = item.text
-        if not looks_like_payload(item.text) then
-          emit({ text = first_line(item.text) })
-        end
+        said.add(item.text, emit)
       elseif ev.type == "error" or ev.type == "turn.failed" then
         err = str(ev.message) or (type(ev.error) == "table" and str(ev.error.message)) or "agent reported an error"
       end
     end,
-    finish = function()
+    finish = function(emit)
+      if err then
+        said.failed(err, emit)
+      end
       return last_text, err
     end,
   }
@@ -134,12 +148,14 @@ function M.run(pconf, request, callbacks)
     return { cancel = function() end }
   end
 
-  local parser = make(request.cwd)
+  local parser = make()
   local pending, stderr = "", {}
-  local function emit(activity)
+  -- Not gated on state.done: the process can be gone before its last message is
+  -- delivered, and on_done is scheduled after it.
+  local function emit(text)
     vim.schedule(function()
-      if not state.done then
-        callbacks.on_activity(activity)
+      if not state.cancelled then
+        callbacks.on_message(text)
       end
     end)
   end
@@ -177,7 +193,7 @@ function M.run(pconf, request, callbacks)
     if pending ~= "" then
       parser.line(pending, emit)
     end
-    local text, perr = parser.finish()
+    local text, perr = parser.finish(emit)
     if state.cancelled then
       return
     end

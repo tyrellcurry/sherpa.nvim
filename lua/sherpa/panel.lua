@@ -1,9 +1,10 @@
---- Sherpa sidebar: the scrollable Agent log on the top half, and under it Status with
+--- Sherpa sidebar: the scrollable Comms log on the top half, and under it Status with
 --- the planned tasks and the commands that apply. By default it is a full height split
 --- on the right, so the code keeps the left side. It is opened and updated without
 --- taking focus, and it is made of ordinary windows: move into it, scroll it and
 --- resize it like any other.
 local config = require("sherpa.config")
+local markup = require("sherpa.markup")
 local nav = require("sherpa.nav")
 
 local M = {}
@@ -14,7 +15,6 @@ M.unseen = false
 
 local ICON = { done = "✓", active = "▶", pending = "○" }
 local LOG_HL = {
-  activity = "SherpaActivity",
   user = "SherpaAgent",
   agent = "SherpaAgent",
   system = "SherpaHint",
@@ -26,7 +26,9 @@ local LOG_HL = {
 -- Speakers get their name on its own line with the text indented under it, so long
 -- replies wrap in a clean column. The other kinds are single marked lines.
 local LOG_LABEL = { user = { "You", "SherpaUser" }, agent = { "Agent", "SherpaAgentName" } }
-local LOG_PREFIX = { activity = "  · ", user = "  ", agent = "  ", system = "  ", ok = "✓ ", warn = "! ", error = "x " }
+local LOG_PREFIX = { user = "  ", agent = "  ", system = "  ", ok = "✓ ", warn = "! ", error = "x " }
+-- What the user typed and error output are shown as they are, without markup.
+local VERBATIM = { user = true, warn = true, error = true }
 -- These start a new block: they get a blank line above them.
 local SPACED = { user = true, agent = true, ok = true, warn = true, error = true, step = true }
 local RULE = string.rep("─", 400)
@@ -165,7 +167,7 @@ function M.paint()
       local focused = win == cur
       local group = focused and accent or rest
       local rule, edge = glyphs(focused)
-      local title, note, note_hl = "Agent", M.unseen and "↓ new below (G)" or "", "SherpaWaiting"
+      local title, note, note_hl = "Comms", M.unseen and "↓ new below (G)" or "", "SherpaWaiting"
       if buf == M.plan_buf then
         title = "Status"
         if M.last then
@@ -363,7 +365,7 @@ function M.toggle()
   end
 end
 
---- Move into the Agent log, or back to the code when already there.
+--- Move into the Comms log, or back to the code when already there.
 function M.focus()
   if M.is_open() and vim.api.nvim_get_current_win() == M.log_win then
     return M.leave()
@@ -416,20 +418,25 @@ function M.to_tail()
   end
 end
 
---- Append an entry to the Agent log. The view only moves when it was already at
+--- Append an entry to the Comms log. The view only moves when it was already at
 --- the end: a reader who scrolled back keeps their place.
 function M.log(kind, text, meta)
   ensure_bufs()
   local buf = M.log_buf
-  local lines = vim.split(text, "\n", { plain = true })
   local prefix = LOG_PREFIX[kind] or ""
   local pad = string.rep(" ", vim.fn.strdisplaywidth(prefix))
-  for i, l in ipairs(lines) do
-    lines[i] = l == "" and "" or ((i == 1 and prefix or pad) .. l)
-  end
+  local shown = VERBATIM[kind] and vim.tbl_map(function(l)
+    return { l }
+  end, vim.split(text, "\n", { plain = true })) or markup.lines(text)
+  local lines, code = {}, {}
   local label = LOG_LABEL[kind]
   if label then
-    table.insert(lines, 1, label[1])
+    lines[1] = label[1]
+  end
+  for i, l in ipairs(shown) do
+    local lead = l[1] == "" and "" or (i == 1 and prefix or pad)
+    lines[#lines + 1] = lead .. l[1]
+    code[#lines] = { block = l.block, spans = l.spans or {}, col = #lead }
   end
   local count = vim.api.nvim_buf_line_count(buf)
   local last = vim.api.nvim_buf_get_lines(buf, count - 1, count, false)[1]
@@ -454,7 +461,19 @@ function M.log(kind, text, meta)
     elseif label and i == (gap and 1 or 0) then
       vim.api.nvim_buf_set_extmark(buf, M.ns, row, 0, { line_hl_group = label[2] })
     else
-      vim.api.nvim_buf_set_extmark(buf, M.ns, row, 0, { line_hl_group = LOG_HL[kind] })
+      local c = code[i + (gap and 0 or 1)] or { spans = {} }
+      local function paint(from, to, group, priority)
+        vim.api.nvim_buf_set_extmark(buf, M.ns, row, from, { end_col = to, hl_group = group, priority = priority })
+      end
+      if #c.spans == 0 then
+        vim.api.nvim_buf_set_extmark(buf, M.ns, row, 0, { line_hl_group = c.block and "SherpaCodeBlock" or LOG_HL[kind] })
+      else
+        -- A line highlight that sets a text color would win over the code spans.
+        paint(0, #lines[i + 1], LOG_HL[kind], 100)
+      end
+      for _, span in ipairs(c.spans) do
+        paint(c.col + span[1], c.col + span[2], "SherpaCode", 200)
+      end
       if meta then
         M.meta[row + 1] = meta
       end
@@ -679,7 +698,7 @@ local function command_lines(s, width)
   if #hs == 0 then
     return {}
   end
-  local out = { { " Possible Commands", "SherpaTitle" } }
+  local out = { { " Sherpa Commands", "SherpaTitle" } }
   local line = ""
   for _, h in ipairs(hs) do
     if line ~= "" and vim.fn.strdisplaywidth(line .. "  " .. h) > math.max(4, width - 2) then
@@ -743,7 +762,7 @@ local function build(s, width, bottom, rows)
   return out
 end
 
---- Split the sidebar rows: the Agent log gets half, the lower window the rest. On a
+--- Split the sidebar rows: the Comms log gets half, the lower window the rest. On a
 --- terminal too short for that the lower window keeps its essentials and the log at
 --- least a few rows. A long plan up for acceptance may take up to two thirds.
 local function heights(s, width, room)

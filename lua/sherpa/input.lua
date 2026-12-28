@@ -148,7 +148,64 @@ function M.choose(opts, on_choice)
   return buf, win
 end
 
---- Exit dialog. Cancel is selected first and is also what <Esc> does.
+--- The group for the selected row: the selection of the colorscheme, unless that can
+--- hardly be told apart from the float. Defining SherpaSelection overrides the choice.
+local function selection_group()
+  local function def(name)
+    return vim.api.nvim_get_hl(0, { name = name, link = false, create = false })
+  end
+  if next(def("SherpaSelection")) then
+    return "SherpaSelection"
+  elseif not vim.o.termguicolors then
+    return "PmenuSel"
+  end
+  local function brightness(c)
+    return (0.3 * math.floor(c / 65536) + 0.59 * (math.floor(c / 256) % 256) + 0.11 * (c % 256)) / 255
+  end
+  local float = def("NormalFloat").bg or def("Normal").bg or (vim.o.background == "light" and 0xffffff or 0)
+  for _, name in ipairs({ "PmenuSel", "Visual" }) do
+    local d = def(name)
+    local bg = d.bg
+    if d.reverse then
+      bg = d.fg
+    end
+    if bg and math.abs(brightness(bg) - brightness(float)) >= 0.15 then
+      return name
+    end
+  end
+  return "SherpaReverse"
+end
+
+--- Make every key that could move the cursor, start another mode or run a mapping of the
+--- user do nothing. ":" and <C-w> still work: they can only leave the dialog.
+local function ignore_keys(map)
+  for c = 33, 126 do
+    local key = string.char(c)
+    if key ~= ":" then
+      map(key == "<" and "<lt>" or key == "|" and "<Bar>" or key, "<Nop>")
+    end
+  end
+  for key in ("abdefghjklnopqrstuvxyz"):gmatch(".") do
+    map("<C-" .. key .. ">", "<Nop>")
+  end
+  for _, key in ipairs({
+    "<Space>", "<Tab>", "<S-Tab>", "<BS>", "<Del>", "<Insert>", "<Left>", "<Right>", "<Home>", "<End>",
+    "<PageUp>", "<PageDown>", "<LeftMouse>", "<2-LeftMouse>", "<LeftDrag>", "<LeftRelease>", "<RightMouse>",
+    "<MiddleMouse>",
+  }) do
+    map(key, "<Nop>")
+  end
+  -- Keys typed ahead run the longest mapping that matches, so the single keys above do
+  -- not hide a <leader>aa that was typed fast. The same keys mapped here do.
+  for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+    if not m.lhs:find("^:") and not m.lhs:lower():find("^<c%-w>") then
+      pcall(map, m.lhs, "<Nop>")
+    end
+  end
+end
+
+--- Exit dialog: a list of three choices and nothing else to move to. Cancel is selected
+--- first and is also what <Esc> does.
 --- info: { busy, proposal, editing, steps, files }
 function M.exit(info, on_choice)
   local n = info.steps
@@ -170,10 +227,10 @@ function M.exit(info, on_choice)
   end
   lines[#lines + 1] = " Accepted so far: " .. changes .. "."
   lines[#lines + 1] = ""
-  local rows = {}
+  local first, ids = #lines + 1, {}
   local function option(id, text)
     lines[#lines + 1] = text
-    rows[#lines] = id
+    ids[#ids + 1] = id
   end
   option("cancel", "   Cancel   keep the session running")
   option("keep", "   Exit     end the session, accepted changes stay and are saved")
@@ -186,52 +243,52 @@ function M.exit(info, on_choice)
     title = "Exit this Agent session?",
     width = 72,
     height = #lines + 1,
-    footer = "j/k move  <CR> choose  e exit  N nuke  <Esc> cancel",
+    footer = "j/k or Up/Down select  <CR> confirm  <Esc> cancel",
   })
   local ns = vim.api.nvim_create_namespace("sherpa_input")
-  local first
-  for row, id in pairs(rows) do
-    if id == "cancel" then
-      first = row
-    elseif id == "nuke" then
-      vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { line_hl_group = "ErrorMsg" })
-    end
-  end
   for i, l in ipairs(lines) do
     if l:sub(1, 2) == " !" then
       vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { line_hl_group = "WarningMsg" })
     end
   end
   vim.bo[buf].modifiable = false
-  vim.wo[win].cursorline = true
-  vim.api.nvim_win_set_cursor(win, { first, 3 })
+
+  -- The selection is kept here and the cursor only follows it.
+  local at, mark, group = 1, nil, selection_group()
+  local function show()
+    local row = first + at - 1
+    mark = vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { id = mark, line_hl_group = group })
+    vim.api.nvim_win_set_cursor(win, { row, 0 })
+  end
+  show()
+
   local close = closer(win)
-  local function pick(id)
+  local map = function(lhs, rhs)
+    vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true })
+  end
+  ignore_keys(map)
+  local function move(by)
+    return function()
+      at = math.max(1, math.min(#ids, at + by))
+      show()
+    end
+  end
+  map("j", move(1))
+  map("<Down>", move(1))
+  map("k", move(-1))
+  map("<Up>", move(-1))
+  map("<CR>", function()
+    local id = ids[at]
     close()
     if id ~= "cancel" then
       vim.schedule(function()
         on_choice(id)
       end)
     end
-  end
-  local map = function(lhs, rhs)
-    vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true })
-  end
-  map("<CR>", function()
-    local id = rows[vim.api.nvim_win_get_cursor(win)[1]]
-    if id then
-      pick(id)
-    end
   end)
-  map("e", function()
-    pick("keep")
-  end)
-  map("N", function()
-    pick("nuke")
-  end)
-  for _, lhs in ipairs({ "c", "q", "<Esc>" }) do
-    map(lhs, close)
-  end
+  map("<Esc>", close)
+  -- Whatever else moves the cursor, a search or the scroll wheel, does not select.
+  vim.api.nvim_create_autocmd("CursorMoved", { buffer = buf, callback = show })
   -- Leaving the dialog any other way is a cancel as well.
   vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
   return buf, win

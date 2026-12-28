@@ -11,7 +11,6 @@ return function(request)
     if #s.decisions == 0 then
       return {
         delay = delay,
-        activity = { "Glob **/*.lua", "Thinking about the greeting style" },
         response = {
           type = "decision",
           question = "Which greeting style should the demo module use?",
@@ -25,7 +24,6 @@ return function(request)
     end
     return {
       delay = delay,
-      activity = { "Drafting the plan" },
       response = {
         type = "plan",
         summary = "Build a tiny greeting module in " .. FILE .. " in two reviewed changes.",
@@ -44,7 +42,6 @@ return function(request)
     if n == 0 then
       return {
         delay = delay,
-        activity = { "Glob sherpa_demo/*" },
         response = {
           type = "change",
           step = 1,
@@ -62,7 +59,6 @@ return function(request)
     elseif n == 1 then
       return {
         delay = delay,
-        activity = { { text = "Read " .. FILE, file = s.root .. "/" .. FILE } },
         response = {
           type = "change",
           step = 2,

@@ -34,9 +34,13 @@ local function rgb(n)
   return { math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256 }
 end
 
+local function hl(name)
+  return vim.api.nvim_get_hl(0, { name = name, link = false })
+end
+
 --- Mix a little of `fg` into the editor background, so fills follow the colorscheme.
 local function blend(fg, alpha)
-  local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  local normal = hl("Normal")
   local bg = normal.bg or (vim.o.background == "light" and 0xffffff or 0x1d2021)
   local f, b = rgb(fg), rgb(bg)
   local out = 0
@@ -53,7 +57,6 @@ function M.setup_highlights()
     SherpaAddSign = "Added",
     SherpaDeleteSign = "Removed",
     SherpaHint = "Comment",
-    SherpaActivity = "Comment",
     SherpaTitle = "Title",
     SherpaStep = "Title",
     SherpaDivider = "WinSeparator",
@@ -74,6 +77,12 @@ function M.setup_highlights()
     val.default = true
     vim.api.nvim_set_hl(0, name, val)
   end
+  -- Code in Comms: the accent of the theme on a faint fill of its text color.
+  local normal, special, menu = hl("Normal"), hl("Special"), hl("Pmenu")
+  local fill = blend(normal.fg or (vim.o.background == "light" and 0x000000 or 0xffffff), 0.12)
+  set("SherpaCode", { fg = special.fg, bg = fill, ctermfg = special.ctermfg, ctermbg = menu.ctermbg })
+  set("SherpaReverse", { reverse = true, cterm = { reverse = true } })
+  set("SherpaCodeBlock", { bg = fill, ctermbg = menu.ctermbg })
   set("SherpaEditSign", { fg = orange, bold = true })
   set("SherpaUserEdit", { bg = blend(orange, 0.16) })
   set("SherpaEditBadge", { fg = dark, bg = orange, bold = true })

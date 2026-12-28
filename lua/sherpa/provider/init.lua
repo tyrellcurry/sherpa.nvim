@@ -4,7 +4,8 @@ local M = {}
 
 --- Run one agent turn.
 --- request: { kind, prompt, cwd, session }
---- callbacks: on_activity({ text, file? }), on_done(err, text)
+--- callbacks: on_message(text) for what the agent says before its reply, never for
+--- tool calls or progress, and on_done(err, text)
 --- @return { cancel: fun() }
 function M.run(request, callbacks)
   local name = config.options.provider
