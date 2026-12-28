@@ -562,9 +562,9 @@ T.test("activity: step headers, spacing and dividers", function()
     T.ok(rules[i + 1], "a divider under " .. header)
     T.eq("", lines[i + 1])
   end
-  T.eq({ "", "You" }, { lines[at("  why?") - 2], lines[at("  why?") - 1] }, "questions are set apart under the speaker")
-  T.eq({ "", "Agent" }, { lines[at("  because") - 2], lines[at("  because") - 1] }, "and so are answers")
-  at("  Plan proposed: Fix add and document it.")
+  T.eq({ "", "You" }, { lines[at("why?") - 2], lines[at("why?") - 1] }, "questions are set apart under the speaker")
+  T.eq({ "", "Agent" }, { lines[at("because") - 2], lines[at("because") - 1] }, "and so are answers")
+  at("Plan proposed: Fix add and document it.")
   T.eq(nil, H.log():find("1. Fix add", 1, true), "the tasks are only listed under Planned Tasks")
 end)
 
@@ -586,7 +586,7 @@ T.test("activity: a plan is an ordinary message, without a header or a divider",
   vim.list_extend(want, plan)
   T.eq(want, panel.log_lines())
   for _, m in ipairs(api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
-    T.eq(nil, m[4].virt_text, "no divider")
+    T.ok(not (m[4].virt_text and m[4].virt_text[1][2]), "no divider")
   end
   T.ok(row_of(" Planned Tasks"), "the tasks stay in the lower window")
 end)

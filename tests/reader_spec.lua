@@ -154,22 +154,22 @@ T.test("reader: visual selections by row, character and block yank the text as i
       T.eq("n", t.lua("return where()").mode)
       return t.lua("return { vim.fn.getreg('\"'), vim.fn.getregtype('\"') }")
     end
-    local wrapped = "  " .. LONG
+    local wrapped = LONG
     T.eq({ wrapped .. "\n", "V" }, yank("GkVy"), "one wrapped message line, with no breaks in it")
     T.eq({ wrapped .. "\n", "V" }, yank("Gkyy"), "also without a selection")
-    T.eq({ "  first line\n" .. wrapped .. "\n  last line\n", "V" }, yank("GVkkkkkky"), "k goes over the wraps")
+    T.eq({ "first line\n" .. wrapped .. "\nlast line\n", "V" }, yank("GVkkkkkky"), "k goes over the wraps")
 
     -- From the start of the text to two displayed rows below it.
-    t.keys("Gk0wv")
+    t.keys("Gk0v")
     walk(t, "j", 2, 1)
     T.eq("v", t.lua("return where()").mode)
     local got = yank("y")
     T.eq("v", got[2])
     T.ok(vim.startswith(LONG, got[1]) and #got[1] > 60 and not got[1]:find("\n"), "a part of the line: " .. got[1])
-    T.eq({ LONG, "v" }, yank("Gk0wv4j$hy"), "all of it")
-    T.eq("  first line\n", yank("G6k0V3jky")[1]:match("^[^\n]*\n"))
-    T.eq({ "fir\nThe", "\0223" }, yank("G6k0w<C-v>jlly"), "a block")
-    T.eq({ "  first line\n" .. wrapped .. "\n", "V" }, yank("G6kyj"), "an operator still takes whole lines")
+    T.eq({ LONG, "v" }, yank("Gk0v4j$hy"), "all of it")
+    T.eq("first line\n", yank("G6k0V3jky")[1]:match("^[^\n]*\n"))
+    T.eq("fir\nThe", yank("G6k0<C-v>jlly")[1], "a block")
+    T.eq({ "first line\n" .. wrapped .. "\n", "V" }, yank("G6kyj"), "an operator still takes whole lines")
 
     -- The blank row at the top is not output.
     t.keys("gg")

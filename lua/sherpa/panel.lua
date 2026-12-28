@@ -35,9 +35,11 @@ local LOG_HL = {
   step = "SherpaStep",
 }
 -- Speakers get their name on its own line with the text indented under it, so long
--- replies wrap in a clean column. The other kinds are single marked lines.
+-- replies wrap in a clean column. The other kinds are single marked lines. The indentation
+-- is only drawn: it is not in the text, so it cannot be selected or yanked.
 local LOG_LABEL = { user = { "You", "SherpaUser" }, agent = { "Agent", "SherpaAgentName" } }
-local LOG_PREFIX = { user = "  ", agent = "  ", warn = "! ", error = "x " }
+local LOG_MARK = { warn = "! ", error = "x " }
+local LOG_INDENT = 2 -- under a name or a mark
 -- What the user typed and error output are shown as they are, without markup.
 local VERBATIM = { user = true, warn = true, error = true }
 -- These start a new block: they get a blank line above them.
@@ -545,8 +547,8 @@ end
 local function log_rows(lnum)
   local d = M.drawn[lnum] or {}
   local line = vim.api.nvim_buf_get_lines(M.log_buf, lnum - 1, lnum, false)[1]
-  local indent = math.min(d.indent or 0, math.floor(M.text_width / 3))
-  return wrap.rows(line, M.text_width, indent, vim.bo[M.log_buf].tabstop)
+  local most = math.floor(M.text_width / 3)
+  return wrap.rows(line, M.text_width, math.min(d.indent or 0, most), vim.bo[M.log_buf].tabstop, math.min(d.lead or 0, most))
 end
 
 --- Go to the end of the log, with the loading bar and the blank row below it in view. The
@@ -581,13 +583,10 @@ function M.to_tail()
   end
 end
 
---- Draw one log line: its colors, and the blanks that wrap it to the window. The text is
---- never split, so it can be yanked and searched as it was written.
+--- Draw one log line: its colors, and the blanks that indent it and wrap it to the window.
+--- The text is never split, so it can be yanked and searched as it was written.
 local function paint_line(lnum)
-  local d = M.drawn[lnum]
-  if not d then
-    return
-  end
+  local d = M.drawn[lnum] or { code = {} } -- a blank line between two messages
   local buf, row = M.log_buf, lnum - 1
   local function mark(col, opts)
     vim.api.nvim_buf_set_extmark(buf, M.ns, row, col, opts)
@@ -597,14 +596,21 @@ local function paint_line(lnum)
     return mark(0, { virt_text = { { RULE, "SherpaDivider" } }, virt_text_pos = "overlay" })
   end
   local line = vim.api.nvim_buf_get_lines(buf, row, lnum, false)[1]
-  if #d.code == 0 then
-    mark(0, { line_hl_group = d.hl })
-  else
-    -- A line highlight that sets a text color would win over the code spans.
+  if d.hl and line ~= "" then
     mark(0, { end_col = #line, hl_group = d.hl, priority = 100 })
   end
   local rows = log_rows(lnum)
+  if rows.lead > 0 then
+    mark(0, { virt_text = { { string.rep(" ", rows.lead) } }, virt_text_pos = "inline" })
+  end
   for i, r in ipairs(rows) do
+    -- A selection only shows on text: not on the space a row breaks at, and not on the
+    -- cell that stands for the end of the line.
+    local from, n = wrap.trailing(line, rows, i)
+    n = n + (i == #rows and 1 or 0)
+    if n > 0 then
+      mark(from, { virt_text = { { string.rep(" ", n) } }, virt_text_pos = "overlay" })
+    end
     local blank = r[3] + rows.indent
     if i < #rows and blank > 0 then
       mark(r[2], { virt_text = { { string.rep(" ", blank) } }, virt_text_pos = "inline" })
@@ -641,8 +647,7 @@ function M.log(kind, text, meta)
   ensure_bufs()
   M.layout()
   local buf = M.log_buf
-  local prefix = LOG_PREFIX[kind] or ""
-  local pad = string.rep(" ", vim.fn.strdisplaywidth(prefix))
+  local lead = (LOG_LABEL[kind] or LOG_MARK[kind]) and LOG_INDENT or 0
   local shown = VERBATIM[kind] and vim.tbl_map(function(l)
     return { l }
   end, vim.split(text, "\n", { plain = true })) or markup.lines(text)
@@ -664,17 +669,22 @@ function M.log(kind, text, meta)
   end
   local label = LOG_LABEL[kind]
   if label then
-    add(label[1], { hl = label[2], code = {}, indent = 0 })
+    add(label[1], { hl = label[2], code = {} })
   end
   for i, l in ipairs(shown) do
-    local lead = l[1] == "" and "" or (i == 1 and prefix or pad)
-    local code = l.block and { { #lead, #lead + #l[1] } } or vim.tbl_map(function(s)
-      return { #lead + s[1], #lead + s[2] }
+    local mark = i == 1 and LOG_MARK[kind] or ""
+    local code = l.block and { { #mark, #mark + #l[1] } } or vim.tbl_map(function(s)
+      return { #mark + s[1], #mark + s[2] }
     end, l.spans or {})
     -- Wrapped rows go under the text, past the indentation and the mark of a list item.
     local hang = l[1]:match("^%s*%d+[.)]%s+") or l[1]:match("^%s*[-*]%s+") or l[1]:match("^%s*•%s+") or l[1]:match("^%s*")
-    local indent = #pad + vim.fn.strdisplaywidth(hang)
-    add(lead .. l[1], { hl = LOG_HL[kind], block = l.block, code = code, indent = indent }, meta)
+    add(mark .. l[1], {
+      hl = LOG_HL[kind],
+      block = l.block,
+      code = code,
+      lead = mark == "" and l[1] ~= "" and lead or 0,
+      indent = lead + vim.fn.strdisplaywidth(hang),
+    }, meta)
   end
   if kind == "step" then
     add("", { rule = true })
@@ -743,10 +753,14 @@ function M.hide_loading()
   end
 end
 
---- The text of the log, without the empty line at the top.
+--- The log as it reads: its lines with their indentation, without the empty one at the top.
 function M.log_lines()
   ensure_bufs()
-  return vim.api.nvim_buf_get_lines(M.log_buf, 1, -1, false)
+  local lines = vim.api.nvim_buf_get_lines(M.log_buf, 1, -1, false)
+  for i, l in ipairs(lines) do
+    lines[i] = string.rep(" ", (M.drawn[i + 1] or {}).lead or 0) .. l
+  end
+  return lines
 end
 
 --- The text of the Overview, without the empty line at the top and the rows that are
@@ -1180,7 +1194,7 @@ function M.move(by, settled)
   end
   motion.move(by, wrapped and log_rows or function(lnum)
     local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1]
-    return { { 0, #line, 0 }, width = 0, indent = 0, tabstop = vim.bo[buf].tabstop }
+    return { { 0, #line, 0 }, width = 0, indent = 0, lead = 0, tabstop = vim.bo[buf].tabstop }
   end, first_line(buf))
   if not settled and (win == M.log_win or win == M.plan_win) then
     M.settle(win, true)

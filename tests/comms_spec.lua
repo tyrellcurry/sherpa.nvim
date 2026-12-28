@@ -159,8 +159,9 @@ T.test("markup: a wrapped path is one piece of text, and wraps again on a resize
   panel.reset()
   panel.open()
   panel.log("agent", SAMPLES[1])
-  local line = "  " .. SAMPLES[1]:gsub("`", "")
-  T.eq({ "Agent", line }, panel.log_lines(), "one buffer line")
+  local line = SAMPLES[1]:gsub("`", "")
+  T.eq({ "", "Agent", line }, H.log_buffer(), "one buffer line, without the indentation")
+  T.eq({ "Agent", "  " .. line }, panel.log_lines(), "which is drawn")
   local function rows()
     return vim.tbl_filter(function(r)
       return r ~= ""
@@ -186,6 +187,48 @@ T.test("markup: a wrapped path is one piece of text, and wraps again on a resize
   T.eq(line .. "\n", vim.fn.getreg("a"), "a yank has no breaks or blanks in it")
 end)
 
+T.test("wrap: a selection shows on the text and on nothing else", function()
+  sherpa.setup({ mappings = false })
+  for _, width in ipairs({ 24, 33, 40 }) do
+    screen(40)
+    panel.width = width
+    panel.reset()
+    panel.open()
+    -- A line that ends in the last cell has no cell after it.
+    panel.log("agent", SAMPLES[1] .. "\n" .. string.rep("x", width - 3) .. "\n\n- one item that wraps under its own text\nends in blanks  ")
+    panel.log("error", "a line with a mark that is long enough to wrap at every width")
+    api.nvim_set_current_win(panel.log_win)
+    for _, how in ipairs({ "ggjVG", "ggj0vG$" }) do
+      vim.cmd("normal! " .. how)
+      cells() -- the first draw after a mode change can be without the selection
+      local marked, seen, text = cells(), {}, 0
+      local at = vim.fn.winline()
+      vim.cmd("normal! \27")
+      local plain = cells()
+      for y = 2, #marked do -- the first row is under the blank one
+        local row = marked[y]
+        local first, last
+        for x, c in ipairs(row) do
+          T.eq(plain[y][x][1], c[1], "the text stays")
+          if c[2] ~= plain[y][x][2] then
+            first, last = first or x, x
+          end
+        end
+        local shown = text_of(row)
+        if first and y ~= at then -- Neovim leaves out the cell under the cursor
+          text = text + 1
+          seen[#seen + 1] = text_of(vim.list_slice(row, first, last))
+          T.eq(vim.trim(shown), seen[#seen], how .. ": all of the text of a row, at width " .. width)
+          T.eq(#shown:match("^%s*") + 1, first, how .. ": from where it starts")
+          T.ok(row[last][1]:find("%S"), how .. ": and nothing after it: " .. shown)
+        end
+      end
+      T.ok(text >= 8, "rows are selected: " .. text)
+    end
+    panel.close()
+  end
+end)
+
 -- Loading bar ----------------------------------------------------------------------------
 
 T.test("loading: a bar under the latest message, animated, and never in the text", function()
@@ -195,7 +238,7 @@ T.test("loading: a bar under the latest message, animated, and never in the text
   sherpa.start("fix calc")
   local s = H.session()
   local lines = H.log_buffer()
-  T.eq("  Got it. Planning how to fix calc.", lines[#lines])
+  T.eq("Got it. Planning how to fix calc.", lines[#lines])
   T.eq(1, #bars())
   T.eq(#lines - 1, bars()[1][2], "on the last line")
   local rows = drawn()

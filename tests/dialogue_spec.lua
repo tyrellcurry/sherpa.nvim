@@ -155,16 +155,16 @@ local panel = require("sherpa.panel")
 
 --- The log lines, and the text that is filled as fenced code and as inline code.
 local function drawn()
-  local lines, blocks, spans = panel.log_lines(), {}, {}
+  local text, blocks, spans = H.log_buffer(), {}, {}
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
     local into = ({ SherpaCodeBlock = blocks, SherpaCode = spans })[m[4].hl_group]
     if into then
       T.eq(m[2], m[4].end_row)
-      into[#into + 1] = lines[m[2]]:sub(m[3] + 1, m[4].end_col)
+      into[#into + 1] = text[m[2] + 1]:sub(m[3] + 1, m[4].end_col)
     end
     T.ok(not (m[4].line_hl_group or ""):find("Code"), "the fill never takes a whole row")
   end
-  return lines, blocks, spans
+  return panel.log_lines(), blocks, spans
 end
 
 local function draw(kind, text)

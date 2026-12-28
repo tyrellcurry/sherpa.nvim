@@ -12,11 +12,13 @@ end
 --- Break `line` into rows of `width` cells. Words stay whole when they fit in a row.
 --- Longer ones break after a slash, else after other punctuation, else anywhere.
 --- @param indent integer cells left blank at the start of every row but the first
+--- @param lead integer|nil cells left blank at the start of the first row
 --- @return table rows list of { from, to, pad }: byte offsets, end exclusive, and the
---- cells left blank after the text. It also has the width, indent and tabstop it was made for.
-function M.rows(line, width, indent, tabstop)
-  local rows = { width = width, indent = indent, tabstop = tabstop }
-  if not line:find("\t", 1, true) and vim.fn.strdisplaywidth(line) <= width then
+--- cells left blank after the text. It also has the values it was made for.
+function M.rows(line, width, indent, tabstop, lead)
+  lead = lead or 0
+  local rows = { width = width, indent = indent, tabstop = tabstop, lead = lead }
+  if not line:find("\t", 1, true) and lead + vim.fn.strdisplaywidth(line) <= width then
     rows[1] = { 0, #line, 0 }
     return rows
   end
@@ -46,7 +48,7 @@ function M.rows(line, width, indent, tabstop)
     return true
   end
 
-  local first, i, col = 1, 1, 0
+  local first, i, col = 1, 1, lead
   local word, strong, weak, seen -- break candidates in this row, as { index, col }
   while chars[i].text do
     local c = chars[i]
@@ -78,7 +80,7 @@ end
 
 --- The characters of row `i` as { byte offset, first cell, cell after the last }.
 local function cells_of(line, rows, i)
-  local out, byte, col = {}, rows[i][1], i > 1 and rows.indent or 0
+  local out, byte, col = {}, rows[i][1], i > 1 and rows.indent or rows.lead
   local before = (i - 1) * rows.width -- tab stops count from the start of the line
   for _, c in ipairs(vim.fn.split(line:sub(rows[i][1] + 1, rows[i][2]), "\\zs")) do
     local w = c == "\t" and rows.tabstop - (before + col) % rows.tabstop or vim.fn.strdisplaywidth(c)
@@ -97,6 +99,19 @@ function M.column(line, rows, i, byte)
     end
   end
   return found
+end
+
+--- The blanks at the end of row `i`: the byte offset of the first one and their cells.
+function M.trailing(line, rows, i)
+  local from, n = rows[i][2], 0
+  for _, c in ipairs(cells_of(line, rows, i)) do
+    if line:sub(c[1] + 1, c[1] + 1):find("%s") then
+      from, n = n == 0 and c[1] or from, n + c[3] - c[2]
+    else
+      from, n = rows[i][2], 0
+    end
+  end
+  return from, n
 end
 
 --- The byte offset of the character at `cell` in row `i`, or of the one closest to it.
