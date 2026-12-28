@@ -1,5 +1,7 @@
--- Minimal test runner: nvim --headless -u NONE -i NONE -l tests/run.lua [filter]
--- SPEC=sidebar in the environment runs only tests/sidebar_spec.lua.
+-- Minimal test runner: nvim --headless -u NONE -i NONE -c "luafile tests/run.lua" -c cquit
+-- Not with -l: Neovim 0.10 draws no screen then, and some tests read it.
+-- In the environment, FILTER=text runs only the tests with that text in their name, and
+-- SPEC=sidebar only tests/sidebar_spec.lua.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
 vim.cmd("runtime plugin/sherpa.lua")
@@ -8,14 +10,15 @@ vim.o.columns = 160
 vim.o.lines = 50
 package.path = root .. "/tests/?.lua;" .. package.path
 
-local filter = arg and arg[1]
+local filter = vim.env.FILTER ~= "" and vim.env.FILTER or nil
 local passed, failed = 0, {}
 local notes = {}
+local stock_notify = vim.notify
 vim.notify = function(msg, level)
   notes[#notes + 1] = { msg = msg, level = level }
 end
 
-_G.T = { root = root, notes = notes }
+_G.T = { root = root, notes = notes, stock_notify = stock_notify }
 
 function T.test(name, fn)
   if filter and not name:find(filter, 1, true) then
@@ -71,7 +74,8 @@ function T.wait(cond, msg, timeout)
   end
 end
 
-for _, spec in ipairs(vim.fn.sort(vim.fn.glob(root .. "/tests/" .. (vim.env.SPEC or "*") .. "_spec.lua", false, true))) do
+local only = vim.env.SPEC ~= "" and vim.env.SPEC or "*"
+for _, spec in ipairs(vim.fn.sort(vim.fn.glob(root .. "/tests/" .. only .. "_spec.lua", false, true))) do
   dofile(spec)
 end
 

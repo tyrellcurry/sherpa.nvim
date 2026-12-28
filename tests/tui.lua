@@ -3,11 +3,11 @@
 --- draws no floats and sends no CursorMoved.
 local M = {}
 
---- @param child string Lua that the other Neovim runs at its start
+--- @param child string|function Lua that the other Neovim runs at its start, or a function
+--- that gets the socket to listen on and returns the command to run instead, and where
 function M.open(child, columns, lines)
-  local init = vim.fn.tempname() .. ".lua"
-  vim.fn.writefile(vim.split(string.format("vim.opt.rtp:prepend(%q)\n", T.root) .. child, "\n"), init)
-  vim.o.columns, vim.o.lines = columns, lines + 3
+  -- Older versions give the terminal the size of its window, so that has to be right too.
+  vim.o.columns, vim.o.lines, vim.o.laststatus, vim.o.cmdheight = columns, lines + 2, 2, 1
   vim.cmd("silent tabnew | silent tabonly")
   local win = vim.api.nvim_get_current_win()
   vim.api.nvim_set_option_value("statuscolumn", "", { win = win })
@@ -15,8 +15,15 @@ function M.open(child, columns, lines)
   vim.api.nvim_win_set_buf(win, buf)
   -- A socket path has to be short.
   local socket = string.format("/tmp/sherpa-%d-%d.sock", vim.uv.os_getpid(), vim.uv.hrtime() % 1e6)
-  local cmd = { vim.v.progpath, "-u", "NONE", "-i", "NONE", "--listen", socket, "-S", init }
-  local opts = { width = columns, height = lines }
+  local cmd, cwd
+  if type(child) == "function" then
+    cmd, cwd = child(socket)
+  else
+    local init = vim.fn.tempname() .. ".lua"
+    vim.fn.writefile(vim.split(string.format("vim.opt.rtp:prepend(%q)\n", T.root) .. child, "\n"), init)
+    cmd = { vim.v.progpath, "-u", "NONE", "-i", "NONE", "--listen", socket, "-S", init }
+  end
+  local opts = { width = columns, height = lines, cwd = cwd }
   local job
   if vim.fn.has("nvim-0.11") == 1 then
     job = vim.fn.jobstart(cmd, vim.tbl_extend("error", opts, { term = true }))
@@ -25,8 +32,7 @@ function M.open(child, columns, lines)
   end
   local t = {}
   local chan
-  --- Run Lua in the other Neovim and get its value.
-  function t.lua(code, ...)
+  local function connect()
     if not chan then
       T.wait(function()
         local ok, c = pcall(vim.fn.sockconnect, "pipe", socket, { rpc = true })
@@ -37,13 +43,33 @@ function M.open(child, columns, lines)
         return vim.rpcrequest(chan, "nvim_get_vvar", "vim_did_enter") == 1
       end, "its start")
     end
+  end
+  --- Only this call is answered at a hit-enter prompt. Any other one would wait for ever.
+  local function no_prompt(when)
+    connect()
+    if vim.rpcrequest(chan, "nvim_get_mode").mode:find("^r") then
+      error("Neovim waits at a prompt" .. when .. ":\n" .. t.screen(), 3)
+    end
+  end
+  --- Run Lua in the other Neovim and get its value.
+  function t.lua(code, ...)
+    no_prompt("")
     return vim.rpcrequest(chan, "nvim_exec_lua", code, { ... })
+  end
+  --- Type keys without waiting, for those that end the other Neovim.
+  function t.send(k)
+    vim.fn.chansend(job, vim.api.nvim_replace_termcodes(k, true, false, true))
   end
   --- Type keys. Returns when they are all handled.
   function t.keys(k)
-    vim.fn.chansend(job, vim.api.nvim_replace_termcodes(k, true, false, true))
+    t.send(k)
     vim.wait(15)
+    no_prompt(" after " .. k)
     t.lua("return 1")
+  end
+  --- Wait until the other Neovim has ended by itself, and get its exit code.
+  function t.exit_code()
+    return vim.fn.jobwait({ job }, 5000)[1]
   end
   --- The rows of the sidebar, without the code and the separator at its left.
   function t.rows()

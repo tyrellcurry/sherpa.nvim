@@ -3,10 +3,17 @@ ISOLATE = env -u NVIM XDG_CONFIG_HOME=$(TMP)/config XDG_DATA_HOME=$(TMP)/data XD
 TMP := $(shell mktemp -d)
 NVIM ?= nvim
 
-.PHONY: test smoke-claude smoke-codex
+export FILTER SPEC
 
+.PHONY: test test-vanilla smoke-claude smoke-codex
+
+# cquit is only reached when the runner itself fails to load.
 test:
-	$(ISOLATE) $(NVIM) --headless -u NONE -i NONE -l tests/run.lua $(FILTER)
+	$(ISOLATE) $(NVIM) --headless -u NONE -i NONE -c "luafile tests/run.lua" -c cquit
+
+# Only the check that Sherpa works alone: stock Neovim, no config, no other plugin.
+test-vanilla:
+	$(MAKE) test SPEC=vanilla
 
 # These call a real agent CLI with your credentials on a temporary fixture.
 smoke-claude:
