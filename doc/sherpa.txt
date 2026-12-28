@@ -64,8 +64,9 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa start [goal]     Start a session in the current working directory.
                          Without a goal you write it in the Message box, and
                          no agent runs until you send it. In a session that is
-                         open: show the sidebar again if it is hidden. The
-                         focus stays where it is.
+                         open: go to Chat, from any window, and show the
+                         sidebar again if it is hidden. The session, your
+                         draft and your place in Chat stay as they are.
 :[range]Sherpa chat [text]
                          Go to the Message box to write about the current line
                          or the range, or send [text] about it at once, see
@@ -109,7 +110,7 @@ MAPPINGS                                                    *sherpa-mappings*
 
 With the default prefix `<leader>s`:
 
-    <leader>ss  start a session
+    <leader>ss  start a session, or go to Chat in one that is open
     <leader>sa  accept, see |:Sherpa|
     <leader>sq  exit, after a dialog
 
@@ -131,7 +132,9 @@ open, also after you send and while the agent works. It is an ordinary window
 with an ordinary buffer: go there with |CTRL-W_j| and |CTRL-W_k| or your own
 window mappings, and write with |i|. All modes, registers, undo and your
 mappings work as usual, and <Esc> only goes to Normal mode. It grows to eight
-rows. Its own keys:
+rows. While it is empty it says what a message is for right now, and in Normal
+mode also "Press 'i' to write". In Insert mode the keys to send and for a new
+line are in its border. Its own keys:
 
     <CR>         send, in Insert and Normal mode. You stay in the box, in
                  Normal mode
@@ -197,7 +200,9 @@ A full height split on the right made of three ordinary windows. From the top:
     Message             the box you write in, see |sherpa-message|
     Overview            the lower 40 percent, whatever is in it:
       Planned Tasks     the whole scope as short numbered tasks
-      Commands          the keys that apply right now and what they do
+      the commands      the keys that apply right now and what they do, in
+                        one or two rows right above Status:
+                        "<leader>sa accept the plan | <leader>sq exit"
       Status            the live state, always at the bottom, in a rule
                         like the titles: "─ Status  ● planning (22s) ───"
 
@@ -263,19 +268,21 @@ them yourself. In Chat and the Overview:
 Chat and the Overview are read-only. Select, yank and search as usual: a line
 that wraps is one line of text. After an operator j and k take whole lines.
 
-Every new Agent message is shown when it arrives, wherever Chat is scrolled
-to and also with the cursor in it: all of it if it fits, or else its end. The
-focus stays where it is. While you select, yank, search or type a command in
-Chat the message waits until you are done. Other entries are followed only
-while the cursor is on the last line. When you have scrolled back they do not
-move your view, and the title shows that there is more below. The loading bar
-and the clock in Status never move it. Resize the sidebar like any window; the
-width is kept. The heights are set again whenever the size changes: 40 percent
-for the Overview, the rows of its text for the Message box, and the rest for
-Chat. Your place in the log is kept. When the Overview is too short for its
-content it lists only the tasks around the current one and drops its blank
-rows. A plan that waits for approval is always listed whole: it scrolls, with
-the commands and Status pinned below it.
+Every new entry is shown when it arrives, wherever Chat is scrolled to and
+also with the cursor in it: what the agent says, what you send or decide, and
+the loading bar when a turn starts. All of it is in view if it fits, or else
+its end. The focus, your draft and a selection in the code stay as they are.
+While you select, yank, search or type a command in Chat it waits until you
+are done, and the title shows that there is more below. After that you can
+scroll back and read on: the frames of the loading bar and the clock in Status
+never move your view. Resize the sidebar like any window; the width is kept.
+The heights are set again whenever the size changes: 40 percent for the
+Overview, the rows of its text for the Message box, and the rest for Chat.
+Your place in the log is kept. When the Overview is too short for its content
+it lists only the tasks around the current one and drops its blank rows. A
+plan that waits for approval is always listed whole: it scrolls, with the
+commands and Status pinned below it. In a narrow sidebar the end of a command
+can be cut.
 
 ==============================================================================
 THE CHANGE UNDER REVIEW                       *sherpa-change* *sherpa-edit*
@@ -395,7 +402,7 @@ From the version with <leader>sc:
 - <leader>sc is not mapped any more. The Message box is always open: go to its
   window and press |i|. For a selection use `:Sherpa chat`, see |sherpa-chat|.
 - <Esc> no longer closes the box, and after sending you stay in it.
-- <leader>ss in an open session no longer moves the focus.
+- <leader>ss in an open session goes to Chat.
 - The Comms panel is called Chat. All commands have kept their names.
 
  vim:tw=78:ts=8:ft=help:norl:
