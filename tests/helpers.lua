@@ -109,4 +109,17 @@ function H.log()
   return table.concat(require("sherpa.panel").log_lines(), "\n")
 end
 
+--- The title row of a window as it is drawn, without the fill at the end.
+function H.title(win)
+  local bar = vim.api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true, fillchar = " " })
+  return vim.trim(bar.str)
+end
+
+--- Every window in any tab that shows a Sherpa buffer.
+function H.sherpa_wins()
+  return vim.tbl_filter(function(w)
+    return vim.b[vim.api.nvim_win_get_buf(w)].sherpa == true
+  end, vim.api.nvim_list_wins())
+end
+
 return H

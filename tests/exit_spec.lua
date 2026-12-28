@@ -1,6 +1,7 @@
 local H = require("helpers")
 local sherpa = require("sherpa")
 local diff = require("sherpa.diff")
+local panel = require("sherpa.panel")
 local merge = require("sherpa.merge")
 local api = vim.api
 
@@ -238,6 +239,247 @@ T.test("nuke: leaves edit mode cleanly, and a refusal keeps the hand edits", fun
   T.eq(ORIGINAL, api.nvim_buf_get_lines(buf, 0, -1, false))
   T.eq(ORIGINAL, H.read(dir .. "/calc.lua"))
   T.eq(false, vim.bo[buf].modified)
+end)
+
+-- The UI goes with the session --------------------------------------------------
+
+local function no_ui(msg)
+  T.eq({}, H.sherpa_wins(), msg .. ": no Sherpa window in any tab")
+  T.eq(false, panel.is_open(), msg)
+  T.eq(nil, panel.timer, msg .. ": the clock is stopped")
+  T.eq(false, (pcall(api.nvim_get_autocmds, { group = "SherpaPanel" })), msg .. ": no sidebar autocommands are left")
+end
+
+local ENDS = {
+  keep = function()
+    sherpa.exit()
+    keys("e")
+  end,
+  nuke = function()
+    sherpa.exit()
+    keys("N")
+  end,
+  ["exit keep"] = function()
+    vim.cmd("Sherpa exit keep")
+  end,
+  ["exit nuke"] = function()
+    vim.cmd("Sherpa exit nuke")
+  end,
+  stop = function()
+    vim.cmd("Sherpa stop")
+  end,
+}
+
+T.test("exit ui: every way out closes the sidebar from every pane, idle or busy", function()
+  for how, leave in pairs(ENDS) do
+    for _, pane in ipairs({ "code", "log", "status" }) do
+      for _, busy in ipairs({ false, true }) do
+        local msg = string.format("%s from %s, %s", how, pane, busy and "busy" or "idle")
+        local dir = H.fixture()
+        vim.cmd.edit("calc.lua")
+        vim.cmd("vsplit")
+        vim.cmd("wincmd l")
+        local win = api.nvim_get_current_win() -- the second of two code windows
+        api.nvim_win_set_cursor(win, { 5, 0 })
+        local s = H.to_change({
+          plan = { H.plan },
+          step = { H.fix, { delay = busy and 40 or 0, activity = { "late activity" }, response = H.doc } },
+        }, { follow = false })
+        s:accept()
+        if not busy then
+          H.idle()
+        end
+        T.eq(busy, s.busy ~= nil, msg)
+        if pane ~= "code" then
+          api.nvim_set_current_win(pane == "log" and panel.log_win or panel.plan_win)
+        end
+        local cursor = api.nvim_win_get_cursor(win)
+        leave()
+        T.wait(function()
+          return s.state == "stopped"
+        end, msg)
+        no_ui(msg)
+        T.eq(win, api.nvim_get_current_win(), msg .. ": back in the window the user came from")
+        T.eq(cursor, api.nvim_win_get_cursor(win), msg)
+        T.eq("n", api.nvim_get_mode().mode, msg)
+        T.eq(2, #api.nvim_tabpage_list_wins(0), msg .. ": the user's windows are left alone")
+
+        -- Everything that was in flight gets its chance to bring something back.
+        local log = H.log()
+        vim.wait(busy and 90 or 10)
+        vim.cmd("doautocmd WinResized")
+        vim.cmd("doautocmd ColorScheme")
+        s:refresh()
+        s:log("agent", "too late")
+        no_ui(msg .. ", later")
+        T.eq(nil, s.proposal, msg)
+        T.eq(log, H.log(), msg .. ": nothing is logged after the end")
+        local kept = not how:find("nuke", 1, true)
+        T.eq(kept and "  return a + b" or "  return a - b", H.read(dir .. "/calc.lua")[4], msg)
+        vim.cmd("silent! only")
+      end
+    end
+  end
+end)
+
+T.test("exit ui: during planning, a question, a review and a revision", function()
+  local slow = function(response)
+    return { delay = 40, activity = { "late activity" }, response = response }
+  end
+  local answer, review = { type = "answer", text = "late" }, { type = "review", feedback = "late" }
+  local turns = {
+    plan = function() end,
+    ask = function(s)
+      s:ask("why?")
+    end,
+    revise = function(s)
+      s:revise("shorter")
+    end,
+    review = function(s)
+      s:edit()
+      api.nvim_buf_set_lines(s.proposal.bufnr, 3, 4, false, { "  return b + a" })
+      s:edit()
+    end,
+    edit = function(s) -- the agent is idle, but the buffer holds the proposal
+      s:edit()
+    end,
+  }
+  for kind, turn in pairs(turns) do
+    local dir = H.fixture()
+    vim.cmd.edit("calc.lua")
+    local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+    H.script({ plan = { kind == "plan" and slow(H.plan) or H.plan }, step = { H.fix }, ask = { slow(answer) }, revise = { slow(H.fix) }, review = { slow(review) } })
+    sherpa.start("fix calc")
+    local s = H.session()
+    if kind ~= "plan" then
+      H.idle()
+      s:accept()
+      H.idle()
+    end
+    turn(s)
+    T.eq(kind ~= "edit" and kind or nil, s.busy and s.busy.kind)
+    api.nvim_set_current_win(panel.log_win)
+    vim.cmd("Sherpa exit keep")
+    no_ui(kind)
+    vim.wait(80)
+    no_ui(kind .. ", later")
+    T.eq(win, api.nvim_get_current_win(), kind)
+    T.eq(ORIGINAL, api.nvim_buf_get_lines(buf, 0, -1, false), kind .. ": nothing unaccepted stays in the buffer")
+    T.eq(ORIGINAL, H.read(dir .. "/calc.lua"), kind)
+  end
+end)
+
+T.test("exit ui: copies in splits and tabs, and an open prompt, go too", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local win = api.nvim_get_current_win()
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
+  api.nvim_set_current_win(panel.log_win)
+  vim.cmd("split")
+  vim.cmd("tab split")
+  api.nvim_set_current_win(win)
+  sherpa.ask()
+  T.ok(in_float())
+  T.ok(#H.sherpa_wins() >= 5)
+  s:exit("keep")
+  no_ui("copies")
+  T.eq(1, #api.nvim_list_tabpages())
+  T.eq(win, api.nvim_get_current_win())
+end)
+
+T.test("exit ui: works when the sidebar holds the last windows", function()
+  for _, how in ipairs({ "keep", "nuke" }) do
+    H.fixture()
+    vim.cmd.edit("calc.lua")
+    local buf = api.nvim_get_current_buf()
+    local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
+    vim.o.hidden = true
+    vim.cmd("close")
+    T.eq(2, #api.nvim_list_wins(), "only the sidebar is left")
+    T.ok(s:exit(how))
+    no_ui(how)
+    T.eq(1, #api.nvim_list_wins())
+    T.eq(buf, api.nvim_get_current_buf(), "the file is shown again")
+    T.eq("", vim.wo.winbar)
+    T.eq("", vim.wo.statuscolumn)
+    sherpa.start("again")
+    T.eq(require("sherpa.config").options.panel.width, api.nvim_win_get_width(panel.log_win), "and the full width is not remembered")
+    H.idle():stop()
+  end
+end)
+
+T.test("exit ui: a prompt of the ended session cannot touch the next one", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
+  sherpa.ask()
+  keys("iwhy?<CR>") -- the question is submitted from a scheduled callback
+  s:exit("keep")
+  vim.wait(20)
+  no_ui("late question")
+  T.eq(nil, s.busy)
+  s:accept()
+  T.eq(nil, s.busy, "no turn starts after the end")
+  no_ui("late accept")
+
+  vim.cmd("Sherpa")
+  T.ok(in_float(), "a bare :Sherpa asks for the next goal instead of the old sidebar")
+  keys("inext goal<CR>")
+  T.wait(function()
+    return H.session() ~= s
+  end, "the next session")
+  H.idle()
+  T.ok(panel.is_open(), "a new session opens the sidebar")
+  s:log("agent", "from the past")
+  s:refresh()
+  T.eq(H.session(), panel.last)
+  T.eq(nil, H.log():find("from the past", 1, true))
+end)
+
+T.test("exit ui: Cancel and a refused Nuke leave everything where it is", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local buf = api.nvim_get_current_buf()
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } })
+  s:accept()
+  H.idle()
+  local wins = api.nvim_list_wins()
+  for _, w in ipairs({ api.nvim_get_current_win(), panel.log_win, panel.plan_win }) do
+    api.nvim_set_current_win(w)
+    sherpa.exit()
+    keys("<Esc>")
+    vim.wait(10)
+    T.eq(wins, api.nvim_list_wins(), "cancel")
+    T.eq(w, api.nvim_get_current_win(), "the focus stays in the pane")
+  end
+  api.nvim_buf_set_lines(buf, 3, 4, false, { "  return a * b" })
+  vim.cmd("doautocmd ColorScheme")
+  for _, w in ipairs({ panel.log_win, panel.plan_win }) do
+    api.nvim_set_current_win(w)
+    sherpa.exit()
+    keys("N")
+    vim.wait(20)
+    T.eq("change_review", s.state, "refused")
+    T.eq(wins, api.nvim_list_wins())
+    T.eq(w, api.nvim_get_current_win())
+  end
+  T.ok(H.log():find("Nuke refused", 1, true))
+  T.ok(H.title(panel.plan_win):find("waiting for you", 1, true), "the status is still live")
+end)
+
+T.test("exit ui: what the user has to know is notified, since the log is gone", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  api.nvim_buf_set_lines(0, -1, -1, false, { "-- mine" })
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } })
+  s:accept()
+  H.idle()
+  s:exit("keep")
+  local said = table.concat(vim.tbl_map(function(n)
+    return n.msg
+  end, T.notes), "\n")
+  T.ok(said:find("Not written, because these buffers also hold unsaved edits of yours: calc.lua", 1, true), said)
+  T.ok(said:find("Session ended. 1 accepted change(s) were kept.", 1, true), said)
 end)
 
 T.test("exit: command forms and guards", function()
