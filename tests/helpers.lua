@@ -163,6 +163,11 @@ function H.pin(pinned, win)
   return c
 end
 
+--- What is pinned to the bottom of the Overview, as one line: the commands and Status.
+function H.foot()
+  return (table.concat(require("sherpa.panel").foot_lines(), " "):gsub("%s+", " "))
+end
+
 --- The Status row at the bottom of the Overview.
 function H.status()
   for _, l in ipairs(require("sherpa.panel").foot_lines()) do

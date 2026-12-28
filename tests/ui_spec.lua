@@ -171,7 +171,7 @@ T.test("nav: explore mode never follows", function()
   s:accept()
   H.idle()
   T.eq(notes, api.nvim_win_get_buf(win))
-  T.eq(" Follow: off (explore)", panel.foot_lines()[1])
+  T.ok(H.foot():find("Follow: off (explore)", 1, true))
 end)
 
 T.test("nav: open the file of a change from the log and jump back", function()

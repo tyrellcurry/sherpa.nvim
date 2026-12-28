@@ -119,17 +119,18 @@ end
 
 -- Actions ----------------------------------------------------------------------
 
---- Start a session. The first message is the goal. In a session that is open this only brings
---- a hidden sidebar back: the Message box is a window to move to like any other.
+--- Start a session. The first message is the goal. In a session that is open this goes to Chat,
+--- from any window, and changes nothing else.
 --- @param goal string|nil sent at once. Without it the user writes it, and nothing runs yet.
 function M.start(goal)
   local s = active()
   if s and not (goal and (s.state == "new" or s.state == "done")) then
-    require("sherpa.panel").open()
-    if goal then
-      return notify("a session is already running. Use :Sherpa exit first")
+    local panel = require("sherpa.panel")
+    if not goal then
+      return panel.focus()
     end
-    return notify("a session is already open. Write in its Message box", vim.log.levels.INFO)
+    panel.open()
+    return notify("a session is already running. Use :Sherpa exit first")
   end
   local chat = require("sherpa.chat")
   if not s or s.state == "done" then

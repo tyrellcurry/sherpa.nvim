@@ -6,7 +6,7 @@ local config = require("sherpa.config")
 local M = {}
 
 M.list = {
-  { name = "start", key = "s", modes = { "n" }, command = "start", desc = "start a session" },
+  { name = "start", key = "s", modes = { "n" }, command = "start", desc = "start a session, or go to its Chat" },
   { name = "accept", key = "a", modes = { "n" }, command = "accept", desc = "do what the Overview says is next" },
   { name = "exit", key = "q", modes = { "n" }, command = "exit", desc = "exit the session" },
 }

@@ -199,7 +199,7 @@ T.test("settings: only before the first message, with no key or command for it l
     s:use({ provider = "claude" })
     T.eq(before, s.agent)
     sherpa.chat()
-    T.eq(nil, table.concat(panel.plan_lines(), "\n"):find("settings", 1, true))
+    T.eq(nil, (table.concat(panel.plan_lines(), "\n") .. H.foot()):find("settings", 1, true))
     T.eq({ "", false }, { vim.fn.maparg("<Tab>", "n"), vim.fn.maparg("<Tab>", "i", false, true).buffer == 1 }, "<Tab> is an ordinary key again")
     keys("ix<Tab>")
     T.eq({ nil, "x\t" }, { H.dialog(), api.nvim_get_current_line() })

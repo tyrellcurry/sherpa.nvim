@@ -1,6 +1,6 @@
 --- Sherpa sidebar: the scrollable Chat log, below it the Message box, and at the bottom the
---- Overview in a fixed 40 percent of the height with the planned tasks, the commands that
---- apply and, on its last row, the live Status. By default it is a full height split on the
+--- Overview in a fixed 40 percent of the height with the planned tasks and, pinned to its end,
+--- the commands that apply and the live Status. By default it is a full height split on the
 --- right, so the code keeps the left side. It is opened and updated without taking focus, and
 --- it is made of ordinary windows: move into it, scroll it and resize it like any other. Only
 --- what never scrolls is a float, on top of the window it belongs to: the blank row under
@@ -30,7 +30,7 @@ M.tall = false -- whether the blank row of Chat makes room for the text, see M.s
 M.meta = {} -- log line number -> { file = ... }
 M.drawn = {} -- log line number -> how the line is painted, see paint_line
 M.unseen = false
-M.owed = false -- whether an Agent message waits to be shown, see M.log
+M.owed = false -- whether something new waits to be shown, see M.show_latest
 
 local ICON = { done = "✓", active = "▶", pending = "○" }
 local LOG_HL = {
@@ -56,9 +56,10 @@ local EDGE = 1
 local AUGROUP = "SherpaPanel"
 local FRAME_MS = 120 -- one frame of the loading bar
 local SHARE = 0.4 -- of the height of the sidebar, for the Overview
--- The title, the blank row, the current task, three rows of commands and Status. A
--- section with fewer rows has no blank row.
+-- The title, the blank row, two rows of tasks, two of commands and Status. A section with
+-- fewer rows has no blank row.
 local MIN_ROWS = 7
+local COMMAND_ROWS = 2 -- at most
 -- The Message box: its rows of text, and what is left of them for a long message. The border
 -- has a blank column outside and inside of it, on both sides.
 local BOX_ROWS, BOX_MAX = 3, 8
@@ -337,6 +338,18 @@ function M.paint()
   paint_message()
 end
 
+--- The keys of the Message box in Insert mode, as many as there is room for in its border.
+local function box_keys(room)
+  if M.typing_mode() == "insert" then
+    for _, text in ipairs({ " <CR> send | <C-j> new line ", " <CR> send " }) do
+      if #text <= room then
+        return text
+      end
+    end
+  end
+  return ""
+end
+
 --- Draw the border of the Message box: the title in its winbar, and the rest in pinned windows.
 function paint_message()
   local win = box_win()
@@ -362,10 +375,14 @@ function paint_message()
   blank_statusline(win, focused)
 
   local side = math.max(1, height - 1)
+  local line = math.max(0, width - 4) -- between the corners
+  local hint = box_keys(line - 2)
+  local left = " " .. B[3] .. (hint ~= "" and B[5] or "")
+  local rule = string.rep(B[5], hint ~= "" and line - 1 - #hint or line)
   local parts = {
     box_left = vim.fn["repeat"]({ " " .. B[6] .. " " }, side),
     box_right = vim.fn["repeat"]({ B[6] .. " " }, side),
-    box_foot = { " " .. B[3] .. string.rep(B[5], math.max(0, width - 4)) .. B[4] .. " " },
+    box_foot = { left .. hint .. rule .. B[4] .. " " },
   }
   for part, lines in pairs(parts) do
     local buf = M.box_bufs[part]
@@ -376,7 +393,10 @@ function paint_message()
     end
     vim.api.nvim_buf_clear_namespace(buf, M.rule_ns, 0, -1)
     for i, l in ipairs(lines) do
-      vim.api.nvim_buf_set_extmark(buf, M.rule_ns, i - 1, 0, { end_col = #l, hl_group = group })
+      vim.api.nvim_buf_set_extmark(buf, M.rule_ns, i - 1, 0, { end_col = #l, hl_group = group, priority = 100 })
+    end
+    if part == "box_foot" and hint ~= "" then
+      vim.api.nvim_buf_set_extmark(buf, M.rule_ns, 0, #left, { end_col = #left + #hint, hl_group = "SherpaHint", priority = 200 })
     end
     if valid_win(M.pins[part]) then
       setlocal(M.pins[part]).winhighlight = "NormalFloat:" .. base
@@ -551,7 +571,7 @@ function M.open()
       M.cursor_moved()
     end,
   })
-  -- What changed in the Overview, and what the agent said, while text was being selected.
+  -- What changed in the Overview, and what is new in Chat, while text was being selected.
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = group,
     pattern = "*:n",
@@ -683,10 +703,14 @@ function M.toggle()
   end
 end
 
---- Move into the Chat log.
+--- Move into the Chat log, also from another tab.
 function M.focus()
+  if M.is_open() and vim.api.nvim_win_get_buf(M.log_win) ~= M.log_buf then
+    M.close() -- a file was opened in its window, which is the user's now
+  end
   M.open()
   vim.api.nvim_set_current_win(M.log_win)
+  vim.cmd.stopinsert()
 end
 
 --- Return from the sidebar to the window the user came from.
@@ -831,9 +855,19 @@ function M.layout()
   end
 end
 
---- Append an entry to the Chat log. What the agent says is always shown: all of it if it
---- fits, or else its end. It waits for a selection in Chat to end. For any other entry the
---- view only moves when it was already at the end: a reader who scrolled back keeps their place.
+--- Go to the end of Chat because there is something new: an entry or the loading bar. Only a
+--- selection in Chat is left alone. It is shown when that ends.
+--- @return boolean shown
+function M.show_latest()
+  M.owed = occupied()
+  if not M.owed then
+    M.to_tail()
+  end
+  return not M.owed
+end
+
+--- Append an entry to the Chat log. Whoever it is from, it is always shown: all of it if it
+--- fits, or else its end.
 function M.log(kind, text, meta)
   ensure_bufs()
   M.layout()
@@ -847,8 +881,6 @@ function M.log(kind, text, meta)
   -- The first line stays empty: it is the one under the blank row.
   local empty = count == 1
   local start = count
-  M.owed = M.owed or kind == "agent"
-  local follow = M.following() or (M.owed and not occupied())
 
   local lines = {}
   local function add(line, drawn, about)
@@ -890,9 +922,7 @@ function M.log(kind, text, meta)
   if M.loading then
     M.show_loading()
   end
-  if follow then
-    M.to_tail()
-  elseif not M.unseen then
+  if not M.show_latest() and not M.unseen then
     M.unseen = true
     M.paint()
   end
@@ -991,7 +1021,8 @@ local BUSY_TEXT = {
   final = "doing the final review",
 }
 
---- What can be done right now, as "key what it does", the most important first.
+--- What can be done right now, as "key what it does", the most important first. How to write
+--- and send is in the Message box itself.
 local function hints(s)
   if s.state == "stopped" then
     return {}
@@ -1002,8 +1033,6 @@ local function hints(s)
   end
   local new = s.state == "new"
   if M.typing == "insert" then
-    add("<CR>", "send")
-    add("<C-j>", "new line")
     if new then
       add("<Tab>", "agent settings")
     end
@@ -1014,12 +1043,8 @@ local function hints(s)
   if act then
     add(keys.label("accept"), act.label)
   end
-  if M.typing then
-    add("i", "write")
-    add("<CR>", "send")
-    if new then
-      add("<Tab>", "agent settings")
-    end
+  if M.typing and new then
+    add("<Tab>", "agent settings")
   elseif M.is_open() and not box_win() then
     add(":Sherpa chat", "write a message")
   end
@@ -1212,27 +1237,42 @@ local function decision_lines(s, width)
   return out
 end
 
---- The commands that apply. They flow to the width, so a narrow sidebar gets more,
---- shorter lines.
---- @param cut boolean|nil one row for each command, whatever is lost at the end of it
-local function command_lines(s, width, cut)
+--- The commands that apply, in at most `most` rows with a pipe between them. A command goes on
+--- in the next row when there is no room for whole ones. What does not fit even then is left
+--- out: first the ones between the most important one and the exit, then the end of a row.
+local function command_lines(s, width, most)
   local hs = hints(s)
-  if #hs == 0 then
-    return {}
+  local function fits(text)
+    return vim.api.nvim_strwidth(text) < width
   end
-  local out = { { " Commands", "SherpaTitle" } }
-  for _, h in ipairs(hs) do
-    local last = out[#out]
-    if #out > 1 and vim.api.nvim_strwidth(last[1] .. "  " .. h) < width then
-      last[1] = last[1] .. "  " .. h
-    elseif cut or vim.api.nvim_strwidth(h) < width then
-      out[#out + 1] = { " " .. h, "SherpaHint" }
-    else
-      -- What a key does goes on in the next row.
-      vim.list_extend(out, flow("", h, width, "SherpaHint", "  "))
+  local rows
+  repeat
+    rows = {}
+    for _, h in ipairs(hs) do
+      local joined = #rows > 0 and rows[#rows] .. " | " .. h
+      if joined and fits(joined) then
+        rows[#rows] = joined
+      else
+        rows[#rows + 1] = " " .. h
+      end
     end
-  end
-  return out
+    if #rows > most or not vim.iter(rows):all(fits) then
+      local words = vim.tbl_map(function(l)
+        return (l[1]:gsub("^ | ", " "):gsub(" |$", ""))
+      end, flow("", table.concat(hs, " | "), width - 1))
+      if #words <= most and vim.iter(words):all(fits) then
+        rows = words
+      elseif #hs > 2 then
+        table.remove(hs, #hs - 1)
+        rows = nil
+      elseif #rows > most then
+        rows = { " " .. table.concat(hs, " | ") }
+      end
+    end
+  until rows
+  return vim.tbl_map(function(row)
+    return { row, "SherpaHint" }
+  end, rows)
 end
 
 --- The parts under each other, with blank rows between them when `spaced`.
@@ -1249,57 +1289,41 @@ local function stack(parts, spaced)
   return out
 end
 
---- Lay out the Overview in `rows` rows: the tasks and the commands from the top, and the
---- rows that are pinned to the bottom, which end with Status. The height is given, so the content adapts. When
---- it is short the blank rows and the list around the current task shrink first, then
---- the headings go. The commands and Status stay. A plan that waits for acceptance is
---- always listed whole, because it is what the user has to read: if it does not fit it
---- scrolls, and the commands are pinned above Status.
+--- Lay out the Overview in `rows` rows: the tasks from the top, and pinned to the bottom what
+--- else the user has to know, the commands and Status. The height is given, so the tasks get
+--- what is left: when that is short the list around the current one shrinks, and the blank row
+--- under it goes. A plan that waits for acceptance is always listed whole, because it is what
+--- the user has to read: if it does not fit it scrolls.
 --- @return table body, table foot, integer below how many rows there are under Status
 local function compose(s, width, rows)
-  local commands = command_lines(s, width)
-  local keys = vim.list_slice(commands, 2)
-  local foot, status, below = detail_lines(s), status_rows(s, width, rows)
-  while #foot > 0 and rows - #foot - #status <= #keys do
-    foot[#foot] = nil
+  local status, below = status_rows(s, width, rows)
+  local spare = rows - #status
+  local commands = command_lines(s, width, math.max(1, math.min(COMMAND_ROWS, spare - 1)))
+  local details = detail_lines(s)
+  while #details > 0 and spare - #commands <= #details do
+    details[#details] = nil
   end
-  vim.list_extend(foot, status)
-  local room = rows - #foot
+  local room = spare - #commands - #details
   local all = task_lines(s, width)
-
-  local tries = { { { all, commands }, true } }
-  if awaiting(s) then
-    tries[2] = { { all, commands }, false }
-  else
-    -- What the tasks get when the commands and the blank rows have theirs.
-    tries[2] = { { task_lines(s, width, math.max(4, room - #commands - 1)), commands }, true }
-    tries[3] = { { task_lines(s, width, math.max(2, room - #commands)), commands }, false }
-    local current = vim.list_slice(task_lines(s, width, 2), 2)
-    tries[4] = { { current, commands }, false }
-    tries[5] = { { current, keys }, false }
-    tries[6] = { { current, vim.list_slice(command_lines(s, width, true), 2) }, false }
+  if room < 1 then
+    -- There is only a row for both, so they are read by scrolling.
+    return stack({ commands, all }), status, below
   end
-  for _, t in ipairs(tries) do
-    local body = stack(t[1], t[2])
-    if #body <= room then
-      return body, foot, below
-    end
+  local gap = {}
+  if room > #all or (room < #all and room > 4) then -- not when it is all that is missing
+    gap, room = { { "" } }, room - 1
   end
-  if not awaiting(s) or room - #keys < 1 then
-    return stack({ keys, all }, false), foot, below
+  local foot = stack({ gap, details, commands, status })
+  if #all <= room then
+    return all, foot, below
+  elseif not awaiting(s) then
+    return room > 1 and task_lines(s, width, room) or vim.list_slice(task_lines(s, width, 2), 2), foot, below
   end
-
   all[1] = { " Planned Tasks", "SherpaTitle", string.format("  %d, scroll to see all", #s.plan.steps), "SherpaHint" }
-  if room - #commands < 3 then
-    commands = keys
-  end
-  if room - #commands < 2 then
+  if room < 2 then
     table.remove(all, 1)
   end
-  if room - #commands > 5 then
-    table.insert(commands, 1, { "" })
-  end
-  return all, stack({ commands, foot }), below
+  return all, foot, below
 end
 
 --- Give the Overview its share of the sidebar, the Message box the rows of its text, and Chat
@@ -1342,6 +1366,9 @@ function M.split()
     if fits() then
       break
     end
+  end
+  if M.loading then
+    M.show_loading() -- it has fewer rows in a short window
   end
   if follow then
     M.to_tail()
@@ -1749,7 +1776,11 @@ end
 function M.render(s)
   ensure_bufs()
   M.last = s
-  M.typing = M.typing_mode()
+  local typing = M.typing_mode()
+  if M.typing ~= typing then
+    M.typing = typing
+    M.fit() -- the empty Message box says something else
+  end
   M.split()
   local open = M.is_open()
   local p = config.options.panel
@@ -1765,6 +1796,7 @@ function M.render(s)
   if gap then
     table.insert(body, 1, { "" })
   end
+  local resized = M.foot ~= #foot
   M.foot, M.status_row = #foot, #foot - below
   draw(M.foot_buf, foot, width)
   -- Not under a selection: that would change what is selected. It is drawn when that ends.
@@ -1780,6 +1812,8 @@ function M.render(s)
       end)
     elseif changed and vim.api.nvim_get_current_win() ~= M.plan_win then
       pcall(vim.api.nvim_win_set_cursor, M.plan_win, { math.min(gap and 2 or 1, #body), 0 })
+    elseif resized then
+      M.settle(M.plan_win, true) -- the cursor may be under the commands now
     end
   end
 
@@ -1796,12 +1830,9 @@ function M.start_timer(s)
   if M.timer then
     return
   end
-  local follow = M.following()
   M.frame = 0
   M.show_loading()
-  if follow then
-    M.to_tail()
-  end
+  M.show_latest()
   local timer = vim.uv.new_timer()
   local ticks = 0
   M.timer = timer

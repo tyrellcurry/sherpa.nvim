@@ -1,0 +1,186 @@
+-- The start key in a session that is open: from any window it goes to Chat, and that is all
+-- it does. With real keys, see tui.lua, also when lazy.nvim loads Sherpa on that key.
+local tui = require("tui")
+
+local CODE = [[
+vim.o.swapfile = false
+vim.g.mapleader = " "
+local d = vim.fn.tempname() vim.fn.mkdir(d, "p") vim.cmd.cd(d)
+vim.fn.writefile({ "local M = {}", "", "function M.add(a, b)", "  return a - b", "end", "", "return M" }, "calc.lua")
+vim.cmd.edit("calc.lua")
+OPTS = { provider = "fake", providers = { fake = { script = function(req)
+  CALLS = (CALLS or 0) + 1
+  if req.kind == "plan" then
+    return { response = { type = "plan", summary = "A plan.", steps = { { title = "Fix add" } } } }
+  end
+  return { delay = 400, response = { type = "answer", text = "Because of the sign." } }
+end } } }
+--- What must not change: the session, how often the agent was called, the draft with its
+--- cursor and what it is about, and the messages of Neovim.
+function KEPT()
+  local chat, s = require("sherpa.chat"), require("sherpa").session
+  FIRST = FIRST or s
+  local text = vim.api.nvim_buf_get_lines(chat.buf, 0, -1, false)
+  local P = require("sherpa.panel")
+  local cursor = P.input_win and vim.api.nvim_win_get_cursor(P.input_win)
+  return { s == FIRST, s.state, CALLS or 0, text, chat.context and chat.where(chat.context) or "", cursor or P.message.cursor, vim.fn.execute("messages"), P.log_lines() }
+end
+function AT()
+  local P = require("sherpa.panel")
+  local names = { [P.log_win or 0] = "chat", [P.input_win or 0] = "message", [P.plan_win or 0] = "overview" }
+  return { names[vim.api.nvim_get_current_win()] or vim.fn.expand("%:t"), vim.api.nvim_get_mode().mode }
+end
+]]
+
+local PLAIN = CODE .. [[
+vim.cmd("runtime plugin/sherpa.lua")
+require("sherpa").setup(OPTS)
+]]
+
+--- Press the start key in a window, and check that Chat has the focus and nothing else changed.
+local function to_chat(t, from)
+  local before = t.lua("return KEPT()")
+  t.keys(" ss")
+  T.eq({ "chat", "n" }, t.lua("return AT()"), "from " .. from)
+  T.eq(before, t.lua("return KEPT()"), "nothing else changes, from " .. from)
+end
+
+--- The first press, and then every window, before the goal and after it.
+local function everywhere(t)
+  t.keys(" ss")
+  T.eq({ "message", "i" }, t.lua("return AT()"), "the first one starts a session, in the Message box")
+  t.see("the greeting", function(rows)
+    return tui.find(rows, "What are we working on today?") and tui.find(rows, "│ Your goal ")
+  end)
+  t.keys("one<C-j>two<Esc>0")
+  for round = 1, 2 do
+    for _, from in ipairs({ { "<C-w>h", "calc.lua" }, { "<C-w>b<C-w>k", "message" }, { "<C-w>b", "overview" }, { "", "chat" } }) do
+      t.keys(from[1])
+      T.eq({ from[2], "n" }, t.lua("return AT()"))
+      to_chat(t, from[2])
+    end
+    if round == 1 then
+      t.keys("<C-w>j<CR>")
+      t.see("the plan", function(rows)
+        return tui.find(rows, "Plan proposed: A plan.")
+      end)
+      -- A draft about a selection.
+      t.keys("<C-w>h3GVj:Sherpa chat<CR>why this<Esc>")
+      T.eq("calc.lua:3-4", t.lua("return KEPT()[5]"))
+    end
+  end
+end
+
+T.test("focus: the start key goes to Chat from every window, and changes nothing else", function()
+  tui.with(PLAIN, 120, 36, function(t)
+    everywhere(t)
+    -- The place in Chat is kept: it is only a way to get there.
+    t.lua("for i = 1, 30 do require('sherpa').session:log('agent', 'message ' .. i) end")
+    t.keys("gg5j")
+    local view = t.lua("return vim.fn.winsaveview()")
+    t.keys("<C-w>h")
+    to_chat(t, "the code, with Chat scrolled back")
+    T.eq(view, t.lua("return vim.fn.winsaveview()"))
+
+    -- Hidden, in another tab, and with the Message box closed.
+    t.keys(":Sherpa panel<CR>")
+    T.eq("calc.lua", t.lua("return AT()")[1])
+    to_chat(t, "the code, with the sidebar hidden")
+    t.keys(":tabnew<CR>")
+    to_chat(t, "another tab")
+    T.eq(1, t.lua("return vim.fn.tabpagenr()"))
+    t.keys("<C-w>j:close<CR>")
+    vim.wait(40)
+    t.keys("<C-w>h")
+    to_chat(t, "the code, with the Message box closed")
+    T.eq({ "why this" }, t.lua("return KEPT()[4]"))
+
+    -- A file that was opened in the window of Chat stays there, and Chat gets one of its own.
+    t.keys(":edit other.lua<CR>")
+    T.eq({ "chat", "other.lua" }, t.lua("return { AT()[1], vim.fn.expand('%:t') }"))
+    t.keys(" ss")
+    T.eq({ "chat", "sherpa://activity" }, t.lua("return { AT()[1], vim.fn.bufname() }"))
+    T.ok(t.lua("return #vim.fn.win_findbuf(vim.fn.bufnr('other.lua'))") == 1, "the file is still open")
+    T.eq({ "why this" }, t.lua("return KEPT()[4]"))
+  end)
+end)
+
+T.test("focus: also while the agent works, and from Insert mode", function()
+  tui.with(PLAIN, 120, 36, function(t)
+    t.keys(" ssFix add<CR>")
+    t.see("the plan", function(rows)
+      return tui.find(rows, "Plan proposed: A plan.")
+    end)
+    t.keys("iwhy?<CR>")
+    t.see("the loading bar", function(rows)
+      return tui.find(rows, "||||")
+    end)
+    local calls = t.lua("return CALLS")
+    t.keys("<C-w>h ss")
+    T.eq({ { "chat", "n" }, calls }, t.lua("return { AT(), CALLS }"), "the turn goes on")
+    t.see("its answer", function(rows)
+      return tui.find(rows, "Because of the sign.")
+    end)
+    -- With a key of the user for Insert mode.
+    t.lua("vim.keymap.set('i', '<F2>', '<Cmd>Sherpa start<CR>')")
+    t.keys("<C-w>jia draft")
+    t.lua("vim.api.nvim_input('<F2>')")
+    vim.wait(40)
+    T.eq({ "chat", "n" }, t.lua("return AT()"))
+    T.eq({ "a draft" }, t.lua("return KEPT()[4]"))
+    t.keys("<C-w>jA goes on")
+    T.eq({ "a draft goes on" }, t.lua("return KEPT()[4]"), "and Insert mode works again after it")
+    -- A goal in an open session is still refused.
+    t.keys("<Esc>:Sherpa start another<CR>")
+    T.ok(t.lua("return vim.fn.execute('messages')"):find("a session is already running", 1, true))
+  end)
+end)
+
+--- What lazy.nvim does for an entry in `keys`: a mapping that takes itself away, sets the one
+--- of the entry if it has one, loads the plugin and types the key again.
+local STAND_IN = [[
+vim.opt.rtp:remove(ROOT)
+vim.keymap.set("n", "<leader>ss", function()
+  vim.keymap.del("n", "<leader>ss")
+  if RHS then
+    vim.keymap.set("n", "<leader>ss", RHS, { desc = "Sherpa" })
+  end
+  vim.opt.rtp:append(ROOT)
+  vim.cmd("runtime plugin/sherpa.lua")
+  require("sherpa").setup(OPTS)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Ignore><leader>ss", true, true, true), "i", false)
+end, { expr = true, desc = "Sherpa" })
+]]
+local LAZY = [[
+vim.opt.rtp:remove(ROOT)
+vim.opt.rtp:prepend(LAZY)
+vim.go.loadplugins = true -- it does nothing without this, and -u NONE turns it off
+local tmp = vim.fn.tempname()
+require("lazy").setup({ { dir = ROOT, name = "sherpa.nvim", opts = OPTS, keys = { { "<leader>ss", RHS, desc = "Sherpa" } } } }, {
+  root = tmp .. "/plugins", lockfile = tmp .. "/lock.json", state = tmp .. "/state.json", defaults = { lazy = true },
+  install = { missing = false }, checker = { enabled = false }, change_detection = { enabled = false }, rocks = { enabled = false },
+})
+]]
+
+-- LAZY_NVIM is the path of a checkout of lazy.nvim. Without it only the stand-in is used:
+-- the tests need no other plugin.
+T.test("focus: a plugin manager that loads Sherpa on the start key", function()
+  local managers = { ["a stand-in"] = STAND_IN, ["lazy.nvim"] = (vim.env.LAZY_NVIM or "") ~= "" and LAZY or nil }
+  for name, manager in pairs(managers) do
+    for _, rhs in ipairs({ "'<Cmd>Sherpa start<CR>'", "nil" }) do
+      local child = string.format("ROOT, LAZY, RHS = %q, %q, %s\n", T.root, vim.env.LAZY_NVIM or "", rhs) .. CODE .. manager
+      tui.with(child, 120, 36, function(t)
+        T.eq(vim.NIL, t.lua("return package.loaded.sherpa"), name .. ": not loaded before the key")
+        T.ok(t.lua("return vim.fn.maparg('<leader>ss', 'n') ~= ''"), name .. ": the key is there")
+        T.eq(name == "lazy.nvim", t.lua("return package.loaded.lazy ~= nil"))
+        everywhere(t)
+        T.ok(t.lua("return vim.fn.maparg('<leader>ss', 'n')"):find("Sherpa start", 1, true), name)
+        t.keys(" sq")
+        t.keys("j<CR>")
+        T.eq(vim.NIL, t.lua("FIRST = nil return require('sherpa.panel').log_win"), "the session is over")
+        t.keys(" ss")
+        T.eq({ "message", "i" }, t.lua("return AT()"), name .. ": and the key starts the next one")
+      end)
+    end
+  end
+end)

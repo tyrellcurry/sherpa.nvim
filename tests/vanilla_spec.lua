@@ -212,7 +212,9 @@ T.test("vanilla: a whole session with the default keys, as the only plugin", fun
     -- Chat opens at once with a message box, and nothing runs before the goal is sent.
     t.keys("\\ss")
     sees(t, "What are we working on today? Let's make a plan.")
-    sees(t, "Your goal. <Tab> for the agent settings")
+    sees(t, "│ Your goal ")
+    sees(t, "<Tab> agent settings | <Esc> Normal mode")
+    sees(t, "╰─ <CR> send | <C-j> new line ──")
     sees(t, "─ Overview ─ Demo ──")
     T.eq("i", t.lua("return vim.api.nvim_get_mode().mode"))
     t.keys("Add a greeting")
@@ -238,7 +240,7 @@ T.test("vanilla: a whole session with the default keys, as the only plugin", fun
     sees(t, "○ 1. Create greeting module")
     sees(t, "○ 2. Final Review")
     sees(t, "<leader>sa accept the plan")
-    sees(t, "Ask or change it")
+    sees(t, "Ask or change it. Press 'i' to write")
     t.keys("iWhy one module?<Tab>\127")
     T.ok(not t.screen():find("Agent settings", 1, true), "no settings after the goal")
     t.keys("<CR>")
@@ -405,10 +407,10 @@ T.test("vanilla: a refused write or quit never stops at a prompt in a narrow ter
     with(box, "main.lua", columns, 24, function(t)
       sees(t, "local answer = 41")
       t.keys(":Sherpa start Add a module<CR>")
-      sees(t, "<leader>sa answer the decision")
+      sees(t, "<leader>sa answer the") -- the end is cut in the narrow one
       t.keys(":<CR>") -- would have to answer a hit-enter prompt
       t.keys(":Sherpa decide 1<CR>")
-      sees(t, "<leader>sa accept the plan")
+      sees(t, "<leader>sa accept the")
       t.keys("\\sa")
       sees(t, " CHANGE ")
       t.keys(":w<CR>")

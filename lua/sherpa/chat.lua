@@ -7,6 +7,8 @@ local wrap = require("sherpa.wrap")
 
 local M = {}
 
+local WRITE = "Press 'i' to write"
+
 M.ns = vim.api.nvim_create_namespace("sherpa_chat")
 M.sent = {} -- messages of this session, for <C-p> and <C-n>
 M.context = nil -- what the message is about, see init.context
@@ -33,12 +35,22 @@ function M.where(ctx)
   return ctx.end_line ~= ctx.start_line and (where .. "-" .. ctx.end_line) or where
 end
 
-local function placeholder()
-  if not session or session.state == "new" then
-    return "Your goal. <Tab> for the agent settings"
+--- What an empty box says: what a message is for now, and in Normal mode how to write one.
+--- @return string[] rows that fit in `width` cells
+local function placeholder(width)
+  local text = "Your goal"
+  if session and session.state ~= "new" then
+    local _, chat = session:action()
+    text = chat:sub(1, 1):upper() .. chat:sub(2)
   end
-  local _, chat = session:action()
-  return chat:sub(1, 1):upper() .. chat:sub(2)
+  local rows = { text }
+  if panel.typing_mode() == "normal" then
+    local both = text .. ". " .. WRITE
+    rows = vim.api.nvim_strwidth(both) <= width and { both } or { text, WRITE }
+  end
+  return vim.tbl_map(function(row)
+    return vim.fn.strcharpart(row, 0, width)
+  end, rows)
 end
 
 --- Wrap the text in front of the border at the right, which is drawn over the window. The
@@ -51,9 +63,11 @@ local function draw(width, span)
   vim.api.nvim_buf_clear_namespace(M.buf, M.ns, 0, -1)
   local all = lines()
   if #all == 1 and all[1] == "" then
+    local rows = placeholder(width)
     vim.api.nvim_buf_set_extmark(M.buf, M.ns, 0, 0, {
-      virt_text = { { vim.fn.strcharpart(placeholder(), 0, width), "SherpaHint" } },
+      virt_text = { { rows[1], "SherpaHint" } },
       virt_text_pos = "overlay",
+      virt_lines = rows[2] and { { { rows[2], "SherpaHint" } } } or nil,
     })
   end
   local out = {}

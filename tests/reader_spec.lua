@@ -334,7 +334,7 @@ local function arrives(t, n, sep, when)
   return need > room
 end
 
-T.test("reader: a new Agent message is always shown, whole if it fits and else its end", function()
+T.test("reader: a new message is always shown, whole if it fits and else its end", function()
   for _, size in ipairs({ { 40, 56 }, { 40, 24 }, { 24, 56 }, { 24, 30 } }) do
     with({ lines = size[1] }, function(t)
       t.lua("CODE_WIN = require('sherpa.nav').editor_win() vim.api.nvim_win_set_width(P.log_win, ...)", size[2])
@@ -366,7 +366,7 @@ T.test("reader: a new Agent message is always shown, whole if it fits and else i
   end
 end)
 
-T.test("reader: only a new Agent message moves Chat, not the timer or what is not a message", function()
+T.test("reader: every new entry and the loading bar move Chat, the timer and a refresh do not", function()
   with({}, function(t)
     fill(t, 8)
     focus(t)
@@ -375,13 +375,22 @@ T.test("reader: only a new Agent message moves Chat, not the timer or what is no
     end
     t.keys("gg12j")
     local place = t.lua(STATE)
-    t.lua("S:log('user', 'mine') S:log('warn', 'careful') S:refresh()")
-    still(place, "other entries")
-    t.lua("S:send('why?')")
-    vim.wait(200)
-    still(place, "the loading bar")
     t.lua("S:refresh()")
     still(place, "a refresh")
+    for _, kind in ipairs({ "user", "agent", "warn", "error", "step" }) do
+      t.keys("gg12j")
+      t.lua("S:log(..., 'news')", kind)
+      T.eq(t.lua("return { vim.fn.line('$'), 'n' }"), t.lua("return { vim.fn.line('.'), vim.api.nvim_get_mode().mode }"), kind)
+    end
+    t.keys("gg12j")
+    t.lua("S:send('why?')")
+    t.see("the loading bar", function(rows)
+      return tui.find(rows, "||||||||||||")
+    end)
+    t.keys("gg12j")
+    place = t.lua(STATE)
+    vim.wait(200)
+    still(place, "its frames")
     t.see("the answer", function(rows)
       return tui.find(rows, "the answer")
     end)
