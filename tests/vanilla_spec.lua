@@ -418,15 +418,17 @@ T.test("vanilla: a refused write or quit never stops at a prompt in a narrow ter
     with(box, "main.lua", columns, 24, function(t)
       sees(t, "local answer = 41")
       t.keys(":Sherpa start Add a module<CR>")
-      sees(t, "<leader>sa answer the") -- the end is cut in the narrow one
+      sees(t, "a answer") -- the end is cut in the narrow one
+      sees(t, "s Focus chat")
       t.keys(":<CR>") -- would have to answer a hit-enter prompt
       t.keys(":Sherpa decide 1<CR>")
-      sees(t, "<leader>sa accept the")
+      sees(t, "a accept")
+      sees(t, "s Focus chat")
       t.keys("\\sa")
       sees(t, " CHANGE ")
       t.keys(":w<CR>")
       sees(t, "Agent: not written")
-      T.ok(t.screen():find("<leader>sa", 1, true), "the badge has the key that the message may have no room for")
+      T.ok(t.screen():find("<leader>s: ", 1, true) and t.screen():find("a acc", 1, true), "the key that the message may have no room for:\n" .. t.screen())
       T.eq(clean, tree(box.project), "nothing is on the disk")
       t.keys("ggO-- mine<Esc>")
       sees(t, " YOUR EDIT ")

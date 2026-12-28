@@ -1030,36 +1030,42 @@ local BUSY_TEXT = {
   final = "doing the final review",
 }
 
---- What can be done right now, as "key what it does", the most important first. How to write
---- and send is in the Message box itself.
+--- What can be done right now, the most important first. How to write and send is in the
+--- Message box itself.
+--- @return table[] list of { key, label, keep, stem, rest, act }. `keep` says what stays longest
+--- when there is no room, and `act` marks what the session waits for.
 local function hints(s)
   if s.state == "stopped" then
     return {}
   end
   local out = {}
-  local function add(key, label)
-    out[#out + 1] = key .. " " .. label
+  local function add(keep, key, label)
+    out[#out + 1] = { keep = keep, key = key, label = label }
+  end
+  local function named(keep, name, label)
+    local key, stem, rest = keys.label(name)
+    out[#out + 1] = { keep = keep, key = key, label = label, stem = stem, rest = rest, act = keep == 4 }
   end
   local new = s.state == "new"
   if M.typing == "insert" then
     if new then
-      add("<Tab>", "agent settings")
+      add(1, "<Tab>", "agent settings")
     end
-    add("<Esc>", "Normal mode")
+    add(2, "<Esc>", "Normal mode")
     return out
   end
   local act = not new and s:action()
   if act then
-    add(keys.label("accept"), act.label)
+    named(4, "accept", act.label)
   elseif s.busy then
-    add(keys.label("cancel"), "Cancel agent")
+    named(4, "cancel", "Cancel agent")
   end
   if not M.typing then
-    add(keys.label("start"), "Focus chat")
+    named(3, "start", "Focus chat")
   elseif new then
-    add("<Tab>", "agent settings")
+    add(1, "<Tab>", "agent settings")
   end
-  add(keys.label("exit"), "exit")
+  named(2, "exit", "exit")
   return out
 end
 
@@ -1245,46 +1251,97 @@ local function decision_lines(s, width)
   return out
 end
 
---- The commands that apply, in at most `most` rows with a pipe between them. The blanks around
---- a pipe go when that keeps every command in one row, as in a terminal of 80 columns. A command
---- goes on in the next row when there is no room for whole ones. What does not fit even then is left
---- out: first the ones between the most important one and the exit, then the end of a row.
+--- The commands with what their keys share written once: "<leader>s: a accept | q exit".
+--- @param hs table[] see hints
+--- @param cut integer how many characters of the label of `act` are left
+--- @param room integer|false how wide any other one can be
+local function short(hs, cut, room)
+  local groups, by = {}, {}
+  for _, h in ipairs(hs) do
+    local stem = h.stem or h.key
+    if not by[stem] then
+      by[stem] = {}
+      groups[#groups + 1] = by[stem]
+    end
+    table.insert(by[stem], h)
+  end
+  local out = {}
+  for _, group in ipairs(groups) do
+    for i, h in ipairs(group) do
+      local label = h.label
+      if h.act and cut < vim.fn.strchars(label) then
+        label = vim.trim(vim.fn.strcharpart(label, 0, cut)) .. "…"
+      end
+      local key = #group == 1 and h.key or (i == 1 and h.stem .. ": " or "") .. h.rest
+      -- A command says enough on its own.
+      local alone = label == h.rest or (label == "…" and h.stem == ":Sherpa")
+      local text = alone and key or key .. " " .. label
+      out[#out + 1] = (h.act or not room) and text or trunc(text, room)
+    end
+  end
+  return out
+end
+
+--- The commands that apply, in at most `most` rows with a pipe between them. A command is never
+--- split. In a narrow sidebar the first of these that has room for all of them is used:
+---   1. as they are
+---   2. without the blanks around a pipe, as in a terminal of 80 columns
+---   3. with what the keys share written once, and if need be the main command further down
+---   4. like 3, with the end of the label of the main command cut
+---   5. like 4, and one that is wider than a row is cut as well
+--- Two rows always have room for all of them. In a single one the main command stays longest.
 local function command_lines(s, width, most)
   local hs = hints(s)
   local function fits(text)
     return vim.api.nvim_strwidth(text) < width
   end
-  --- @param pipes string[] what may be between two commands, the first that fits
-  local function whole(pipes)
-    local rows = {}
-    for _, h in ipairs(hs) do
-      local joined = vim.iter(#rows > 0 and pipes or {}):map(function(pipe)
-        return rows[#rows] .. pipe .. h
-      end):find(fits)
-      rows[joined and #rows or #rows + 1] = joined or " " .. h
-    end
-    return rows, #rows <= most and vim.iter(rows):all(fits)
-  end
-  local rows, ok
-  repeat
-    rows, ok = whole({ " | " })
-    if not ok then
-      rows, ok = whole({ " | ", "|" })
-    end
-    if not ok then
-      local words = vim.tbl_map(function(l)
-        return (l[1]:gsub("^ | ", " "):gsub(" |$", ""))
-      end, flow("", table.concat(hs, " | "), width - 1))
-      if #words <= most and vim.iter(words):all(fits) then
-        rows = words
-      elseif #hs > 2 then
-        table.remove(hs, #hs - 1)
-        rows = nil
-      elseif #rows > most then
-        rows = { " " .. table.concat(hs, " | ") }
+  --- The rows, or nothing when there is no room.
+  local function pack(texts)
+    for _, pipes in ipairs({ { " | " }, { " | ", "|" }, { "|" } }) do
+      local rows = {}
+      for _, text in ipairs(texts) do
+        local joined = vim.iter(#rows > 0 and pipes or {}):map(function(pipe)
+          return rows[#rows] .. pipe .. text
+        end):find(fits)
+        rows[joined and #rows or #rows + 1] = joined or " " .. text
+      end
+      if #rows <= most and vim.iter(rows):all(fits) then
+        return rows
       end
     end
-  until rows
+  end
+  local function long(h)
+    return h.key .. " " .. h.label
+  end
+  local function lay_out()
+    local rows = pack(vim.tbl_map(long, hs))
+    if rows then
+      return rows
+    end
+    local last = vim.list_slice(hs, 2)
+    last[#last + 1] = hs[1]
+    for _, room in ipairs({ false, width - 2 }) do
+      for cut = hs[1].act and vim.fn.strchars(hs[1].label) or 0, 0, -1 do
+        rows = pack(short(hs, cut, room)) or pack(short(last, cut, room))
+        if rows then
+          return rows
+        end
+      end
+    end
+  end
+  local rows = #hs == 0 and {} or lay_out()
+  while not rows do
+    if #hs == 1 then
+      rows = { " " .. long(hs[1]) } -- cut where it is drawn
+    else
+      local least = 1
+      for i, h in ipairs(hs) do
+        least = h.keep < hs[least].keep and i or least
+      end
+      table.remove(hs, least)
+      rows = lay_out()
+    end
+  end
   return vim.tbl_map(function(row)
     return { row, "SherpaHint" }
   end, rows)

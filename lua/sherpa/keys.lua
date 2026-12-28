@@ -132,14 +132,15 @@ function M.working(is_working)
 end
 
 --- How to do something from Normal mode: the key, or the command when there is no key.
+--- @return string label, string stem what it shares with the others, string rest
 function M.label(name)
   for _, k in ipairs(M.list) do
     if k.name == name then
       local lhs = prefix() and prefix() .. k.key
       if lhs and runs(global("n", lhs), k.command) then
-        return lhs
+        return lhs, prefix(), k.key
       end
-      return ":Sherpa " .. k.command
+      return ":Sherpa " .. k.command, ":Sherpa", k.command
     end
   end
 end
