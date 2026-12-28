@@ -198,6 +198,21 @@ T.test("edits: jump to the next and the previous one, from anywhere", function()
   T.ok(T.notes[#T.notes].msg:find("no change under review", 1, true))
 end)
 
+T.test("edits: lines that go above the first one are in view after a jump", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local change = { type = "change", step = 1, title = "Header", file = "calc.lua", edits = {
+    { search = "local M = {}\n", replace = "-- one\n-- two\nlocal M = {}\n" },
+    { search = "return M\n", replace = "return M -- end\n" },
+  } }
+  H.to_change({ plan = { H.plan }, step = { change } })
+  vim.cmd("Sherpa next_edit")
+  T.eq(7, api.nvim_win_get_cursor(0)[1])
+  vim.cmd("Sherpa next_edit")
+  local view = vim.fn.winsaveview()
+  T.eq({ 1, 1, 2 }, { view.lnum, view.topline, view.topfill })
+end)
+
 T.test("mappings: defaults under the prefix, existing keys are never replaced", function()
   H.fixture()
   vim.g.mapleader = " "

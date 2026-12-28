@@ -77,6 +77,18 @@ for turn = 1, 10 do
       if not vim.deep_equal(start, snapshot()) then
         fail("files changed while answering a question")
       end
+      if s.proposal.new_lines[4]:find("(", 1, true) then
+        fail("the question was taken for a request")
+      end
+      -- The same prompt also takes a request for a different change.
+      sherpa.ask("Put the sum in parentheses: return (a + b)")
+      settle()
+      if s.state ~= "change_review" or not s.proposal.new_lines[4]:find("return (a + b)", 1, true) then
+        fail("the request did not revise the change")
+      end
+      if not vim.deep_equal(start, snapshot()) then
+        fail("files changed while revising")
+      end
     end
     if not s:accept() then
       fail("accept was refused")
@@ -103,7 +115,7 @@ local last = s.plan.steps[#s.plan.steps]
 if last.title ~= "Final Review" or last.status ~= "done" or not table.concat(require("sherpa.panel").log_lines(), "\n"):find("Not verified: ", 1, true) then
   fail("the final review is missing")
 end
-if accepted < 1 or not text:find("a + b", 1, true) then
+if accepted < 1 or not text:find("(a + b)", 1, true) then
   fail("the fix was not applied")
 end
 say(string.format("SMOKE OK: provider=%s accepted=%d asked=%s", name, accepted, tostring(asked)))
