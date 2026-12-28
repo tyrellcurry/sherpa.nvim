@@ -593,7 +593,7 @@ function M.settings(sel, on_change, on_close)
       or "This is for this session only. Set it as default to start every session in every project with it."
     menu(lines, {
       title = "Agent settings",
-      footer = { { "j/k", "select" }, { "<CR>", "change" }, { "<Esc>", "back to your message" } },
+      footer = { { "j/k", "select" }, { "<CR>", "change" }, { "<Esc>", "save and exit" } },
       first = 1,
       count = #rows,
       at = math.min(at, #rows),

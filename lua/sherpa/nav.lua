@@ -84,7 +84,7 @@ function M.editor_win(prefer_buf)
 end
 
 --- Where the user is in their code right now, to detect whether they moved while the agent
---- worked. The sidebar does not count: reading Comms is not going somewhere else, and its
+--- worked. The sidebar does not count: reading Chat is not going somewhere else, and its
 --- cursor also moves by itself, with every new message.
 function M.snapshot()
   local win = work_win()

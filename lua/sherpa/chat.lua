@@ -1,23 +1,19 @@
---- The message box at the bottom of Comms. The first message of a session is its goal, every
---- later one is chat. The box grows with its text up to a limit, and it goes away when the
---- message is sent. Closing it in any other way keeps the text for the next time.
+--- The Message box between Chat and the Overview. The first message of a session is its goal,
+--- every later one is chat. The box is an ordinary window with an ordinary buffer: it is there
+--- as long as the sidebar is, and nothing but sending it takes the text away.
 local input = require("sherpa.input")
 local panel = require("sherpa.panel")
+local wrap = require("sherpa.wrap")
 
 local M = {}
 
 M.ns = vim.api.nvim_create_namespace("sherpa_chat")
 M.sent = {} -- messages of this session, for <C-p> and <C-n>
 M.context = nil -- what the message is about, see init.context
-M.MAX_ROWS = 8
 
 local session -- the session the box belongs to
-local from -- the window it was opened from
 local at, draft -- the recalled message, and what was typed before it
-
-local function valid(win)
-  return win ~= nil and vim.api.nvim_win_is_valid(win)
-end
+local tab -- whether <Tab> is mapped
 
 local function lines()
   if not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
@@ -26,17 +22,9 @@ local function lines()
   return vim.api.nvim_buf_get_lines(M.buf, 0, -1, false)
 end
 
---- What is typed and not sent, also while the box is closed.
+--- What is typed and not sent, also while the sidebar is hidden.
 function M.text()
   return vim.trim(table.concat(lines(), "\n"))
-end
-
-function M.is_open()
-  return valid(panel.pins.input)
-end
-
-function M.is_focused()
-  return M.is_open() and vim.api.nvim_get_current_win() == panel.pins.input
 end
 
 --- "calc.lua:3-5"
@@ -45,68 +33,55 @@ function M.where(ctx)
   return ctx.end_line ~= ctx.start_line and (where .. "-" .. ctx.end_line) or where
 end
 
---- Fit the box to its text.
-local function resize()
-  if not M.is_open() then
-    return
+local function placeholder()
+  if not session or session.state == "new" then
+    return "Your goal. <Tab> for the agent settings"
   end
-  local win = panel.pins.input
-  local rows = math.min(vim.api.nvim_win_text_height(win, {}).all, M.MAX_ROWS)
-  panel.dock(M.buf, rows, M.context and M.where(M.context))
-  -- All of it is in view as long as it fits.
-  if vim.api.nvim_win_text_height(win, {}).all < vim.api.nvim_win_get_height(win) then
-    vim.api.nvim_win_call(win, function()
-      vim.fn.winrestview({ topline = 1, skipcol = 0 })
-    end)
-  end
+  local _, chat = session:action()
+  return chat:sub(1, 1):upper() .. chat:sub(2)
 end
 
-local function placeholder()
+--- Wrap the text in front of the border at the right, which is drawn over the window. The
+--- window can only wrap at its own edge, so the cells up to there are filled. That is only
+--- drawn: the text has no line breaks but those that were typed.
+--- @param width integer cells for the text
+--- @param span integer cells in a row of the window
+--- @return table the rows of every line, see wrap.rows
+local function draw(width, span)
   vim.api.nvim_buf_clear_namespace(M.buf, M.ns, 0, -1)
-  local now = lines()
-  if #now == 1 and now[1] == "" then
-    local text = session and session.state == "new" and "Your goal. <Tab> for the agent settings" or "Ask, or say what to change"
-    vim.api.nvim_buf_set_extmark(M.buf, M.ns, 0, 0, { virt_text = { { text, "SherpaHint" } }, virt_text_pos = "overlay" })
+  local all = lines()
+  if #all == 1 and all[1] == "" then
+    vim.api.nvim_buf_set_extmark(M.buf, M.ns, 0, 0, {
+      virt_text = { { vim.fn.strcharpart(placeholder(), 0, width), "SherpaHint" } },
+      virt_text_pos = "overlay",
+    })
   end
+  local out = {}
+  for i, line in ipairs(all) do
+    local rows = wrap.rows(line, width, 0, vim.bo[M.buf].tabstop, 0, span)
+    for r = 1, #rows - 1 do
+      vim.api.nvim_buf_set_extmark(M.buf, M.ns, i - 1, rows[r][2], {
+        virt_text = { { string.rep(" ", rows[r][3] + span - width) } },
+        virt_text_pos = "inline",
+        right_gravity = false, -- typing there goes on in the row below
+      })
+    end
+    out[i] = rows
+  end
+  return out
 end
 
 local function set_text(text)
   vim.api.nvim_buf_set_lines(M.buf, 0, -1, false, vim.split(text, "\n", { plain = true }))
-  placeholder()
-  resize()
-  if M.is_open() then
-    local now = lines()
-    vim.api.nvim_win_set_cursor(panel.pins.input, { #now, #now[#now] })
+  local now = lines()
+  for _, win in ipairs(vim.fn.win_findbuf(M.buf)) do
+    vim.api.nvim_win_set_cursor(win, { #now, #now[#now] })
   end
+  panel.fit()
 end
 
---- Close the box and keep what is in it.
---- @param to integer|nil the window to go to when the cursor is in the box
-function M.close(to)
-  if not M.is_open() then
-    return
-  end
-  local focused = M.is_focused()
-  if focused then
-    vim.cmd.stopinsert()
-  end
-  local code = panel.code_win()
-  to = valid(to) and to or valid(from) and from or code
-  local cursor = focused and vim.api.nvim_win_get_cursor(to)
-  if focused then
-    vim.api.nvim_set_current_win(to)
-  end
-  panel.undock()
-  if focused then
-    -- Leaving Insert mode moves the cursor back by one, also when it is in another window by then.
-    vim.schedule(function()
-      if valid(to) and vim.api.nvim_get_current_win() == to and vim.api.nvim_get_mode().mode == "n" then
-        pcall(vim.api.nvim_win_set_cursor, to, cursor)
-      end
-    end)
-  end
-end
-
+--- Send what is in the box. The cursor stays there, in Normal mode: what comes next is often
+--- a key of the session and not another message.
 local function submit()
   local s, text, ctx = session, M.text(), M.context
   if text == "" or not s then
@@ -115,9 +90,10 @@ local function submit()
     return -- it says why, and the text stays
   end
   M.sent[#M.sent + 1] = text
-  at, draft, M.context = nil, nil, nil
+  at, draft = nil, nil
+  M.attach(nil)
   set_text("")
-  M.close(panel.code_win())
+  vim.cmd.stopinsert()
   s:send(text, ctx)
 end
 
@@ -138,7 +114,7 @@ local function open_settings()
   if not s or s.state ~= "new" then
     return
   end
-  local win = panel.pins.input
+  local win = vim.api.nvim_get_current_win()
   local cursor = vim.api.nvim_win_get_cursor(win)
   local mode = vim.api.nvim_get_mode().mode
   vim.cmd.stopinsert()
@@ -146,7 +122,7 @@ local function open_settings()
     input.settings(s.agent, function(sel)
       s:use(sel)
     end, function()
-      if s.closed or not M.is_open() then
+      if s.closed or not vim.api.nvim_win_is_valid(win) then
         return
       end
       vim.api.nvim_set_current_win(win)
@@ -175,77 +151,85 @@ local function make_buf()
   map({ "n", "i" }, "<CR>", submit, "send the message")
   map({ "n", "i" }, "<C-s>", submit, "send the message")
   map("i", "<C-j>", "<CR>", "new line")
-  map({ "n", "i" }, "<Esc>", function()
-    M.close()
-  end, "close the message box and keep its text")
   map("i", "<C-p>", function()
     recall(-1)
   end, "earlier message")
   map("i", "<C-n>", function()
     recall(1)
   end, "later message")
-  map({ "n", "i" }, "<Tab>", function()
-    if session and session.state == "new" then
-      open_settings()
-    elseif vim.api.nvim_get_mode().mode:find("^i") then
-      vim.api.nvim_feedkeys("\t", "ni", false) -- before what is typed already
-    end
-  end, "agent settings, before the first message")
-  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
+  map({ "n", "i" }, "<Tab>", open_settings, "agent settings, before the first message")
+  tab = true
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, { buffer = buf, callback = panel.fit })
+  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
     buffer = buf,
     callback = function()
-      placeholder()
-      resize()
+      panel.settle_message()
     end,
   })
   return buf
 end
 
---- Open the box, or go to it, in Insert mode.
---- @param ctx table|nil what the message is about
---- @param selected boolean|nil whether that is a selection, which stays with the text
-function M.open(s, ctx, selected)
-  if not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
-    M.buf = make_buf()
-  end
+--- Give a new session its box. It is shown when the sidebar is opened.
+function M.start(s)
+  M.reset()
   session = s
-  if not M.is_focused() then
-    from = vim.api.nvim_get_current_win()
-    -- A selection that a draft is about is only replaced by another selection.
-    if ctx and (selected or M.text() == "" or not (M.context and M.context.selected)) then
-      M.context = ctx
-      M.context.selected = selected
-    elseif not ctx and M.text() == "" then
-      M.context = nil
-    end
-  end
-  panel.open()
-  local win = panel.dock(M.buf, 1, M.context and M.where(M.context))
-  if not win then
-    -- Something else is in the window of Comms.
-    panel.close()
-    panel.open()
-    win = panel.dock(M.buf, 1, M.context and M.where(M.context))
-  end
-  vim.api.nvim_set_current_win(win)
-  placeholder()
-  resize()
-  local now = lines()
-  vim.api.nvim_win_set_cursor(win, { #now, #now[#now] })
-  vim.cmd.startinsert({ bang = true })
+  M.buf = make_buf()
+  panel.use_message({ buf = M.buf, draw = draw })
 end
 
---- Put a text in the box that could not be sent.
-function M.keep(s, text)
-  M.open(s)
-  set_text(text)
+--- The session went on: the empty box says what a message is for now, and <Tab> is an ordinary
+--- key once there is nothing to set any more.
+function M.refresh()
+  if tab and session and session.state ~= "new" then
+    tab = false
+    pcall(vim.keymap.del, { "n", "i" }, "<Tab>", { buffer = M.buf })
+  end
+  if M.text() == "" then
+    panel.fit()
+  end
 end
 
---- Forget everything about the last session.
+--- Say what the message is about.
+--- @param ctx table|nil
+--- @param selected boolean|nil whether that is a selection, which stays with the text
+function M.attach(ctx, selected)
+  M.context = ctx
+  if ctx then
+    ctx.selected = selected
+  end
+  if panel.message then
+    panel.message.about = ctx and M.where(ctx)
+    panel.fit()
+  end
+end
+
+--- Go to the box to write.
+--- @param ctx table|nil what the message is about
+--- @param selected boolean|nil whether that is a selection
+function M.open(ctx, selected)
+  -- A selection that a draft is about is only replaced by another selection.
+  if ctx and (selected or M.text() == "" or not (M.context and M.context.selected)) then
+    M.attach(ctx, selected)
+  end
+  if not panel.focus_message() then
+    return false
+  end
+  vim.cmd.startinsert({ bang = vim.api.nvim_win_get_cursor(0)[2] >= #vim.api.nvim_get_current_line() - 1 })
+  return true
+end
+
+--- Put a text in the box that could not be sent, below a draft that is there already.
+function M.keep(text)
+  local old = M.text()
+  set_text(old == "" and text or old .. "\n" .. text)
+  M.open()
+end
+
+--- Forget everything about the last session. The sidebar is closed before that.
 function M.reset()
-  M.close()
-  session, from, at, draft = nil, nil, nil, nil
+  session, at, draft, tab = nil, nil, nil, nil
   M.context, M.sent = nil, {}
+  panel.use_message(nil)
   if M.buf and vim.api.nvim_buf_is_valid(M.buf) then
     vim.api.nvim_buf_delete(M.buf, { force = true })
   end

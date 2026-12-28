@@ -37,7 +37,7 @@ local function pinned(when)
   local foot, plan = panel.pins.foot, panel.plan_win
   T.ok(foot and api.nvim_win_is_valid(foot), when .. ": the pinned rows are shown")
   local at, h = api.nvim_win_get_position(plan), api.nvim_win_get_height(plan)
-  local cfg = api.nvim_win_get_config(foot)
+  local cfg = H.pin(foot, plan)
   T.eq({ "win", plan, "SW", h - 1, 0, false }, { cfg.relative, cfg.win, cfg.anchor, cfg.row, cfg.col, cfg.focusable }, when)
   T.eq({ api.nvim_win_get_width(plan), #panel.foot_lines() }, { cfg.width, cfg.height }, when .. ": as large as their text")
   -- The empty rows around Status depend on the height alone.
@@ -45,21 +45,30 @@ local function pinned(when)
   local below = rows >= 10 and 1 or 0
   T.ok(lines[#lines - below]:find("^ Status  "), when .. ": Status is at the bottom")
   T.eq(rows >= 8, lines[#lines - below - 1] == "", when .. ": with an empty row above it")
-  for name, win in pairs({ plan_gap = plan, log_gap = panel.log_win, log_pad = panel.log_win }) do
+  for name, win in pairs({ plan_gap = plan, log_gap = panel.log_win }) do
     local gap, height = panel.pins[name], api.nvim_win_get_height(win)
     T.eq(height >= 7, gap ~= nil, when .. ": a blank row where there is room")
     if gap then
-      local c = api.nvim_win_get_config(gap)
-      local at = name == "log_pad" and { "SW", height - 1 } or { "NW", 0 }
-      T.eq({ win, at[1], at[2], 0, api.nvim_win_get_width(win), 1, false }, { c.win, c.anchor, c.row, c.col, c.width, c.height, c.focusable }, when)
+      local c = H.pin(gap, win)
+      T.eq({ win, "NW", 0, 0, api.nvim_win_get_width(win), 1, false }, { c.win, c.anchor, c.row, c.col, c.width, c.height, c.focusable }, when)
       T.eq({ "" }, api.nvim_buf_get_lines(api.nvim_win_get_buf(gap), 0, -1, false), when .. ": which is blank")
       T.eq("", api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, 1, false)[1], when .. ": over an empty line")
       T.eq(vim.wo[win].statuscolumn, vim.wo[gap].statuscolumn, when .. ": with the edge of its section")
     end
   end
   if panel.plan_win and at[2] > 0 then
-    local room = h + api.nvim_win_get_height(panel.log_win)
-    T.eq(math.max(math.floor(room * 0.4 + 0.5), math.min(7, room - 4)), h, when .. ": 40 percent of the sidebar")
+    local room = h + api.nvim_win_get_height(panel.log_win) + api.nvim_win_get_height(panel.input_win)
+    T.eq(math.max(math.floor(room * 0.4 + 0.5), math.min(7, room - 5), 2), h, when .. ": 40 percent of the sidebar")
+  end
+  -- The Message box has a border on all sides, one column away from those of the sidebar.
+  local box = panel.input_win
+  local rows, width = api.nvim_win_get_height(box) - 1, api.nvim_win_get_width(box)
+  local text = rows > 1 and rows - 1 or rows
+  local want = { box_left = { "NW", 0, 0, 3, text }, box_right = { "NW", 0, width - 2, 2, text }, box_foot = rows > 1 and { "SW", rows, 0, width, 1 } or nil }
+  for _, part in ipairs({ "box_left", "box_right", "box_foot" }) do
+    local c = panel.pins[part] and H.pin(panel.pins[part], box)
+    T.eq(want[part], c and { c.anchor, c.row, c.col, c.width, c.height } or nil, when .. ": " .. part)
+    T.eq({ box, false }, c and { c.win, c.focusable } or { box, false }, when .. ": " .. part)
   end
 end
 
@@ -70,7 +79,7 @@ local function visible(when)
   T.eq(1, vim.fn.line("w0", panel.plan_win), when .. ": from its first row")
 end
 
-T.test("sidebar: full height split on the right, Comms on top and the Overview below", function()
+T.test("sidebar: full height split on the right, Chat on top and the Overview below", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   local win = api.nvim_get_current_win()
@@ -81,21 +90,25 @@ T.test("sidebar: full height split on the right, Comms on top and the Overview b
   T.eq(0, code[2], "code is on the left")
   T.ok(log[2] > code[2], "the sidebar is on the right")
   T.eq(log[2], plan[2], "both windows share the sidebar column")
-  T.eq(0, log[1], "the Comms log is at the top")
+  T.eq(0, log[1], "the Chat log is at the top")
   T.ok(log[1] < plan[1], "and the Overview is below it")
-  local log_h, plan_h = api.nvim_win_get_height(panel.log_win), api.nvim_win_get_height(panel.plan_win)
-  T.eq(api.nvim_win_get_height(win), plan_h + log_h + 1, "the sidebar runs the full height")
-  T.eq(math.floor((plan_h + log_h) * 0.4 + 0.5), plan_h, "the Overview has 40 percent of it")
+  local log_h, plan_h, box_h = api.nvim_win_get_height(panel.log_win), api.nvim_win_get_height(panel.plan_win), api.nvim_win_get_height(panel.input_win)
+  local box = api.nvim_win_get_position(panel.input_win)
+  T.eq({ log[1] + log_h + 1, log[2] }, box, "the Message box is right below the log")
+  T.eq(plan[1], box[1] + box_h + 1, "and above the Overview, with a row between them")
+  T.eq(5, box_h, "with its border and three rows")
+  T.eq(api.nvim_win_get_height(win), plan_h + log_h + box_h + 2, "the sidebar runs the full height")
+  T.eq(math.floor((plan_h + log_h + box_h) * 0.4 + 0.5), plan_h, "the Overview has 40 percent of it")
   T.eq(api.nvim_win_get_position(win)[1] + api.nvim_win_get_height(win), plan[1] + plan_h, "and ends where the screen ends")
   T.eq(require("sherpa.config").options.panel.width, api.nvim_win_get_width(panel.log_win))
   T.ok(api.nvim_win_get_width(win) > api.nvim_win_get_width(panel.log_win), "the code keeps more room")
-  T.ok(vim.wo[panel.log_win].winbar:find(" Comms ", 1, true), "the log is titled Comms")
+  T.ok(vim.wo[panel.log_win].winbar:find(" Chat ", 1, true), "the log is titled Chat")
   T.eq(nil, vim.wo[panel.log_win].winbar:find("Activity", 1, true))
 
   -- Top down: the planned tasks, the commands, and Status at the very bottom.
   local lines = panel.plan_lines()
   T.eq("─ Overview ─ Demo", H.title(panel.plan_win), "with the agent that is used")
-  T.eq("─ Comms", H.title(panel.log_win), "both titles look the same")
+  T.eq("─ Chat", H.title(panel.log_win), "both titles look the same")
   T.eq(
     { " Planned Tasks  step 1 of 3", " ▶ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review", "" },
     vim.list_slice(lines, 1, 5)
@@ -130,7 +143,9 @@ T.test("sidebar: the bottom layout is still available", function()
   H.to_change({ plan = { H.plan }, step = { H.fix } }, { panel = { position = "bottom" } })
   T.ok(api.nvim_win_get_position(panel.log_win)[1] > api.nvim_win_get_position(win)[1], "panel is below the editor")
   T.eq(api.nvim_win_get_position(panel.log_win)[1], api.nvim_win_get_position(panel.plan_win)[1])
-  T.eq(require("sherpa.config").options.panel.height, api.nvim_win_get_height(panel.log_win))
+  T.eq(require("sherpa.config").options.panel.height, api.nvim_win_get_height(panel.plan_win))
+  T.eq(api.nvim_win_get_height(panel.plan_win), api.nvim_win_get_height(panel.log_win) + api.nvim_win_get_height(panel.input_win) + 1)
+  T.eq(api.nvim_win_get_position(panel.log_win)[2], api.nvim_win_get_position(panel.input_win)[2], "the Message box is below the log")
   T.ok(plan_text():find("step 1 of 3", 1, true))
   pinned("bottom layout")
   T.ok(row_of(" Planned Tasks  step 1 of 3") < row_of(" Commands"))
@@ -332,7 +347,7 @@ T.test("sidebar: a short terminal gets a compact summary and keeps room for the 
   T.ok(#panel.plan_lines() < full, "less is shown")
   visible("a short terminal")
   pinned("a short terminal")
-  T.ok(log >= plan, "the log keeps at least half of the rows")
+  T.ok(log >= 3, "the log keeps some of the rows")
   local text = plan_text()
   T.eq("Status  ■ review the change", status(), "the state stays")
   T.ok(text:find("▶ 1. Fix add", 1, true), "the current step stays")
@@ -343,7 +358,8 @@ T.test("sidebar: a short terminal gets a compact summary and keeps room for the 
   vim.cmd("silent tabnew | silent tabonly")
   panel.close()
   panel.open()
-  T.ok(api.nvim_win_get_height(panel.log_win) >= 3, "a tiny terminal still shows the log")
+  T.ok(api.nvim_win_get_height(panel.log_win) >= 2, "a tiny terminal still shows the log")
+  T.ok(api.nvim_win_get_height(panel.input_win) >= 2, "and the Message box")
   pinned("a tiny terminal")
   T.eq("Status  ■ review the change", status())
   T.ok(plan_text():find("accept", 1, true), "with the commands first")
@@ -403,9 +419,9 @@ T.test("sidebar: the pinned rows go where the Overview goes", function()
   local win = api.nvim_get_current_win()
   local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
   api.nvim_set_current_win(panel.log_win)
-  for _ = 1, 4 do
+  for _ = 1, 5 do
     vim.cmd("wincmd w")
-    T.ok(api.nvim_get_current_win() ~= panel.pins.foot, "window motions skip them")
+    T.ok(not vim.tbl_contains(vim.tbl_values(panel.pins), api.nvim_get_current_win()), "window motions skip them")
   end
   -- A file in the window of the Overview is not covered.
   api.nvim_win_set_buf(panel.plan_win, api.nvim_win_get_buf(win))
@@ -449,11 +465,11 @@ T.test("sidebar: a terminal that is too short keeps the commands before the head
   short(12)
   pinned("plan review")
   T.ok(plan_text():find("^ <leader>sa accept the plan"), "the commands come first when there is no room for a list")
-  short(14)
+  short(15)
   pinned("plan review")
   local foot = table.concat(panel.foot_lines(), "\n")
   T.ok(foot:find("accept the plan", 1, true) and foot:find("exit", 1, true), "the commands are pinned: " .. foot)
-  T.eq(" ○ 0. Plan, waiting for your approval", panel.plan_lines()[1])
+  T.eq(" Planned Tasks  3, scroll to see all", panel.plan_lines()[1])
   s:accept()
   H.idle()
   pinned("change review")
@@ -475,9 +491,11 @@ T.test("activity: focus with :Sherpa activity or window motions, easy return", f
   T.eq(win, api.nvim_get_current_win(), "q returns")
   T.ok(panel.is_open(), "and the sidebar stays open")
   vim.cmd("wincmd l")
-  T.ok(vim.tbl_contains({ panel.log_win, panel.plan_win }, api.nvim_get_current_win()), "native window motions reach it")
-  vim.cmd("wincmd k")
+  T.ok(vim.tbl_contains({ panel.log_win, panel.input_win, panel.plan_win }, api.nvim_get_current_win()), "native window motions reach it")
+  vim.cmd("2wincmd k")
   T.eq(panel.log_win, api.nvim_get_current_win(), "the log is the upper window")
+  vim.cmd("wincmd j")
+  T.eq(panel.input_win, api.nvim_get_current_win(), "then the Message box")
   vim.cmd("wincmd j")
   T.eq(panel.plan_win, api.nvim_get_current_win())
   vim.cmd("wincmd h")
@@ -608,7 +626,7 @@ T.test("prompts: completion and ghost text are off in every Sherpa prompt, and o
   local s = H.to_change({ plan = { H.plan }, step = { decision, H.fix }, ask = { { type = "answer", text = "ok" } } })
   local function check(open, name)
     open()
-    T.ok(api.nvim_win_get_config(0).relative ~= "", name .. " prompt opened")
+    T.ok(api.nvim_win_get_config(0).relative ~= "" or api.nvim_get_current_win() == panel.input_win, name .. " prompt opened")
     local b = api.nvim_get_current_buf()
     T.eq(false, vim.b[b].completion, name .. ": blink.cmp is told to stay out")
     T.eq(true, vim.b[b].minicompletion_disable, name)
@@ -666,7 +684,7 @@ T.test("bindings: one key moves forward, and no hints for removed keys", functio
   T.ok(vim.tbl_contains(vim.fn.getcompletion("Sherpa ", "cmdline"), "replan"), "the commands are still there")
 end)
 
-T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in commands and user text", function()
+T.test("labels: the panel is Chat, the assistant Agent, and Sherpa is only in commands and user text", function()
   H.fixture()
   vim.g.mapleader = " "
   vim.cmd.edit("calc.lua")
@@ -684,13 +702,14 @@ T.test("labels: the panel is Comms, the assistant Agent, and Sherpa is only in c
     keys("<Esc>")
     vim.wait(10)
   end
+  local code = api.nvim_get_current_win()
   sherpa.start()
   vim.list_extend(seen, panel.log_lines())
   vim.list_extend(seen, panel.plan_lines())
-  keys("<Esc>")
+  api.nvim_set_current_win(code)
   sherpa.start("teach Sherpa to add")
   local s = H.idle()
-  T.eq("─ Comms", H.title(panel.log_win))
+  T.eq("─ Chat", H.title(panel.log_win))
   float(sherpa.revise, "Agent: what should change?")
   float(sherpa.replan, "Agent: why replan? (may be empty)")
   float(sherpa.exit, "Exit this Agent session?")
@@ -752,12 +771,25 @@ local function border(win)
   }
 end
 
+--- The groups that the border of the Message box is drawn in, on all four sides.
+local function box_groups()
+  local seen = { [vim.wo[panel.input_win].winbar:match("^%%#(%w+)#")] = true }
+  for _, part in ipairs({ "box_left", "box_right", "box_foot" }) do
+    local marks = api.nvim_buf_get_extmarks(panel.box_bufs[part], panel.rule_ns, 0, -1, { details = true })
+    T.eq(api.nvim_buf_line_count(panel.box_bufs[part]), #marks, "every row of it")
+    for _, m in ipairs(marks) do
+      seen[m[4].hl_group] = true
+    end
+  end
+  return vim.tbl_keys(seen)
+end
+
 local function is_plain(win, msg)
   T.eq({ status = win == panel.plan_win and "─ WinSeparator" or nil, rule = "─", edge = " ", under = "none", group = "WinSeparator", edge_group = "WinSeparator", sep = "WinSeparator", eob = "WinSeparator" }, border(win), msg)
 end
 
 local function is_focused(win, group, msg)
-  T.eq({ status = win == panel.plan_win and "━ " .. group or nil, rule = "━", edge = "┃", under = "drawn", group = group, edge_group = group, sep = group, eob = group }, border(win), msg)
+  T.eq({ status = win == panel.plan_win and "━ " .. group or nil, rule = "━", edge = "┃", under = win == panel.log_win and "none" or "drawn", group = group, edge_group = group, sep = group, eob = group }, border(win), msg)
 end
 
 T.test("borders: the focused section stands out and is restored on blur", function()
@@ -779,8 +811,15 @@ T.test("borders: the focused section stands out and is restored on blur", functi
 
   vim.cmd("Sherpa activity")
   is_focused(panel.log_win, accent)
+  T.eq("none", border(panel.log_win).under, "the row between Chat and the Message box stays blank")
   is_plain(panel.plan_win, "only the focused section changes")
+  T.eq({ "WinSeparator" }, box_groups())
   vim.cmd("wincmd j")
+  T.eq({ accent }, box_groups(), "the whole border of the Message box is lit")
+  is_plain(panel.log_win)
+  is_plain(panel.plan_win)
+  vim.cmd("wincmd j")
+  T.eq({ "WinSeparator" }, box_groups())
   is_focused(panel.plan_win, accent)
   is_plain(panel.log_win, "restored on blur")
   H.session():refresh()
@@ -795,7 +834,7 @@ T.test("borders: the focused section stands out and is restored on blur", functi
   vim.cmd("wincmd h | wincmd h")
   T.eq(win, api.nvim_get_current_win())
   for _, w in ipairs(H.sherpa_wins()) do
-    if api.nvim_win_get_config(w).relative == "" then
+    if api.nvim_win_get_config(w).relative == "" and w ~= panel.input_win then
       is_plain(w, "back in the code")
     end
   end

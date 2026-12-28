@@ -65,7 +65,7 @@ T.test("safety: a change that overlaps what happened on disk is made again, and 
   s:accept()
   H.idle()
   T.eq({ "change_review", 3 }, { s.state, #calls })
-  T.ok(H.log():find("return my_own(a, b)", 1, true), "the old version is in Comms")
+  T.ok(H.log():find("return my_own(a, b)", 1, true), "the old version is in Chat")
   T.ok(calls[3].prompt:find("return my_own(a, b)", 1, true), "and the agent gets it")
   T.eq(other, H.read(dir .. "/calc.lua"))
   T.eq("  return a * b", s.proposal.base_lines[4])

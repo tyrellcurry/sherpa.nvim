@@ -84,7 +84,7 @@ function M.setup_highlights()
     val.default = true
     vim.api.nvim_set_hl(0, name, val)
   end
-  -- Code in Comms: the accent of the theme on a faint fill of its text color.
+  -- Code in Chat: the accent of the theme on a faint fill of its text color.
   local normal, special, menu = hl("Normal"), hl("Special"), hl("Pmenu")
   local fill = blend(normal.fg or (vim.o.background == "light" and 0x000000 or 0xffffff), 0.12)
   set("SherpaCode", { fg = special.fg, bg = fill, ctermfg = special.ctermfg, ctermbg = menu.ctermbg })
@@ -119,15 +119,17 @@ end
 
 -- Actions ----------------------------------------------------------------------
 
---- Start a session, or go to Comms in the one that is open. The first message is the goal.
---- @param goal string|nil sent at once. Without it the message box opens and nothing runs yet.
+--- Start a session. The first message is the goal. In a session that is open this only brings
+--- a hidden sidebar back: the Message box is a window to move to like any other.
+--- @param goal string|nil sent at once. Without it the user writes it, and nothing runs yet.
 function M.start(goal)
   local s = active()
-  if s and s.state ~= "new" and not (goal and s.state == "done") then
+  if s and not (goal and (s.state == "new" or s.state == "done")) then
+    require("sherpa.panel").open()
     if goal then
       return notify("a session is already running. Use :Sherpa exit first")
     end
-    return require("sherpa.panel").focus()
+    return notify("a session is already open. Write in its Message box", vim.log.levels.INFO)
   end
   local chat = require("sherpa.chat")
   if not s or s.state == "done" then
@@ -140,12 +142,11 @@ function M.start(goal)
     s:open(goal ~= nil)
   end
   if not goal then
-    return chat.open(s)
+    return chat.open()
   elseif s:can_send() then
-    chat.close()
     return s:send(goal)
   end
-  chat.keep(s, goal)
+  chat.keep(goal)
 end
 
 --- The one key that moves a session forward. The Overview says what it does right now.
@@ -156,7 +157,7 @@ function M.accept()
   end
   local act = s:action()
   if s.state == "new" then
-    return M.start()
+    return require("sherpa.chat").open()
   elseif act and act.id == "decide" then
     return M.decide()
   elseif act and act.id == "next" then
@@ -189,7 +190,7 @@ function M.context(line1, line2)
   }
 end
 
---- Send a message, or open the message box.
+--- Send a message, or go to the Message box.
 --- @param ctx table|nil what it is about, by default the line with the cursor
 --- @param selected boolean|nil whether that is a selection
 function M.chat(text, ctx, selected)
@@ -202,7 +203,7 @@ function M.chat(text, ctx, selected)
   end
   local chat = require("sherpa.chat")
   if not text then
-    return chat.open(s, ctx or nil, selected)
+    return chat.open(ctx or nil, selected) or notify("there is no room for the Message box")
   elseif s:can_send() then
     return s:send(text, ctx or nil)
   end

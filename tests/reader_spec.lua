@@ -67,7 +67,7 @@ local function walk(t, key, n, by)
     local now = t.lua("return where()")
     T.eq(at.row + by, now.row, string.format("press %d of %s, from %s to %s", i, key, vim.inspect(at), vim.inspect(now)))
     local top = t.lua("return P.pins.log_gap ~= nil") and 2 or 1
-    T.ok(now.winline >= top and now.winline <= height - 1, "not on a border row: " .. vim.inspect(now))
+    T.ok(now.winline >= top and now.winline <= height, "not on a border row: " .. vim.inspect(now))
     at = now
   end
 end
@@ -273,7 +273,7 @@ end)
 
 local sent = 0
 
---- Log an Agent message of `n` numbered words, and check that Comms shows all of it, or as
+--- Log an Agent message of `n` numbered words, and check that Chat shows all of it, or as
 --- much of its end as there is room for.
 --- @return boolean cut whether it is too long
 local function arrives(t, n, sep, when)
@@ -291,7 +291,7 @@ local function arrives(t, n, sep, when)
     local from = last
     while vim.fn.getbufline(P.log_buf, from)[1] ~= 'Agent' do from = from - 1 end
     local rows = vim.api.nvim_win_text_height(P.log_win, { start_row = from - 1, end_row = last - 1 }).all
-    return { vim.api.nvim_win_get_height(P.log_win) - 3, rows } -- without the title and two blank rows
+    return { vim.api.nvim_win_get_height(P.log_win) - 2, rows } -- without the title and the blank row
   ]], id, n, sep, {}))
   T.ok(t.lua("return SAME"), "the focus, the mode and the code window stay, " .. when)
 
@@ -311,13 +311,18 @@ local function arrives(t, n, sep, when)
     for i = 2, #seen do
       T.eq(seen[i - 1] + 1, seen[i], "nothing is left out")
     end
-    T.eq({ "", "" }, { rows[2], rows[room + 3] }, "the blank rows stay")
+    -- A paragraph that takes the whole window is all there, instead of the blank row above it.
+    local full = rows[2] ~= "" and not t.lua("return P.pins.log_gap ~= nil")
+    if full then
+      T.eq({ true, room + 1 }, { rows[2]:find(id .. "1.", 1, true) == 1, need - 1 }, "from its first word")
+    end
+    T.eq({ full and rows[2] or "", "" }, { rows[2], rows[room + 3] }, "the blank rows stay")
     if need <= room then
       T.eq({ 1, "Agent" }, { seen[1], rows[first - 1] }, "all of it is in view, with the name")
     else
       -- With one row too few only the name is left out.
       T.ok(seen[1] > 1 or need == room + 1, "no more than its end fits")
-      T.ok(first == 3 and rows[room + 2] ~= "", "its end fills Comms")
+      T.ok(first == 3 and rows[room + 2] ~= "", "its end fills Chat")
     end
   end
   local ok, err
@@ -330,18 +335,18 @@ local function arrives(t, n, sep, when)
 end
 
 T.test("reader: a new Agent message is always shown, whole if it fits and else its end", function()
-  for _, size in ipairs({ { 40, 56 }, { 40, 24 }, { 24, 56 }, { 18, 30 } }) do
+  for _, size in ipairs({ { 40, 56 }, { 40, 24 }, { 24, 56 }, { 24, 30 } }) do
     with({ lines = size[1] }, function(t)
       t.lua("CODE_WIN = require('sherpa.nav').editor_win() vim.api.nvim_win_set_width(P.log_win, ...)", size[2])
       vim.wait(40)
       T.eq(size[2], t.lua("return vim.api.nvim_win_get_width(P.log_win)"))
       fill(t, 6)
       local places = {
-        { "from the code, Comms at its end", "", false },
-        { "from the code, Comms scrolled up", "gg", false },
-        { "in Comms, scrolled up", "gg5j", true },
-        { "in Comms, in the middle of a message", "Gkkkk", true },
-        { "in Comms, at its end", "G", true },
+        { "from the code, Chat at its end", "", false },
+        { "from the code, Chat scrolled up", "gg", false },
+        { "in Chat, scrolled up", "gg5j", true },
+        { "in Chat, in the middle of a message", "Gkkkk", true },
+        { "in Chat, at its end", "G", true },
       }
       local cut, whole = 0, 0
       for _, n in ipairs({ 1, 40, 60, 83, 93, 130, 200, 260 }) do
@@ -361,7 +366,7 @@ T.test("reader: a new Agent message is always shown, whole if it fits and else i
   end
 end)
 
-T.test("reader: only a new Agent message moves Comms, not the timer or what is not a message", function()
+T.test("reader: only a new Agent message moves Chat, not the timer or what is not a message", function()
   with({}, function(t)
     fill(t, 8)
     focus(t)
@@ -398,7 +403,7 @@ T.test("reader: only a new Agent message moves Comms, not the timer or what is n
   end)
 end)
 
-T.test("reader: a message waits for a selection, a search or a command in Comms to end", function()
+T.test("reader: a message waits for a selection, a search or a command in Chat to end", function()
   with({}, function(t)
     fill(t, 8)
     focus(t)
@@ -473,23 +478,23 @@ end)
 
 -- Blank rows at the borders ----------------------------------------------------------------
 
---- The rows of Comms on the screen, from below its title to above its bottom border.
-local function comms(t)
+--- The rows of Chat on the screen, from below its title to the one above the Message box.
+local function chat_rows(t)
   vim.wait(40)
   local rows = t.rows()
   local out = {}
-  for i = 2, t.lua("return vim.api.nvim_win_get_height(P.log_win)") do
+  for i = 2, t.lua("return vim.api.nvim_win_get_height(P.log_win)") + 1 do
     out[#out + 1] = (rows[i]:gsub("^┃", ""))
   end
   return out
 end
 
 local function padded(t, when)
-  local rows = comms(t)
+  local rows = chat_rows(t)
   local text = when .. ":\n" .. table.concat(rows, "\n")
   T.eq("", rows[1], "a blank row under the title, " .. text)
   T.ok(rows[2] ~= "", "and only one, " .. text)
-  T.eq("", rows[#rows], "a blank row above the bottom border, " .. text)
+  T.eq("", rows[#rows], "a blank row above the Message box, " .. text)
   -- Two only when the cursor is on the separator, or there is nothing more to scroll to.
   if t.lua("return vim.fn.line('w0', P.log_win) > 1 and vim.fn.line('w$', P.log_win) < vim.fn.line('$', P.log_win) and vim.fn.getbufline(P.log_buf, vim.api.nvim_win_get_cursor(P.log_win)[1])[1] ~= ''") then
     T.ok(rows[#rows - 1] ~= "", "and only one there, " .. text)
@@ -497,7 +502,7 @@ local function padded(t, when)
   return rows
 end
 
-T.test("reader: one blank row at both borders of Comms, wherever it is scrolled to", function()
+T.test("reader: one blank row at both borders of Chat, wherever it is scrolled to", function()
   with({}, function(t)
     fill(t, 12)
     padded(t, "at the end, from the code")
@@ -517,7 +522,7 @@ T.test("reader: one blank row at both borders of Comms, wherever it is scrolled 
         padded(t, "<C-e> " .. i)
       end
     end
-    -- The wheel, over a Comms that does not have the focus.
+    -- The wheel, over a Chat that does not have the focus.
     t.lua("vim.o.mouse = 'a' vim.cmd('wincmd h')")
     for i, button in ipairs({ 64, 64, 64, 65, 64, 64, 65, 65 }) do
       t.keys(string.format("\27[<%d;100;10M", button))
@@ -539,7 +544,7 @@ T.test("reader: one blank row at both borders of Comms, wherever it is scrolled 
   end)
 end)
 
-T.test("reader: the end of Comms cannot be scrolled under the blank row at the top", function()
+T.test("reader: the end of Chat cannot be scrolled under the blank row at the top", function()
   with({ lines = 24 }, function(t)
     fill(t, 6)
     focus(t)
@@ -549,18 +554,18 @@ T.test("reader: the end of Comms cannot be scrolled under the blank row at the t
         t.keys(key)
         T.ok(t.lua("return where()").winline >= 2, key .. ": " .. vim.inspect(t.lua("return where()")))
       end
-      T.ok(comms(t)[2]:find("too.", 1, true), key .. ": the last row stays:\n" .. table.concat(comms(t), "\n"))
+      T.ok(chat_rows(t)[2]:find("too.", 1, true), key .. ": the last row stays:\n" .. table.concat(chat_rows(t), "\n"))
     end
   end)
 end)
 
-T.test("reader: the layout has its share, with Status at the bottom, while Comms is scrolled", function()
+T.test("reader: the layout has its share, with Status at the bottom, while Chat is scrolled", function()
   with({ steps = 22 }, function(t)
     fill(t, 6)
     focus(t)
     t.keys("gg")
-    local h = t.lua("return { vim.api.nvim_win_get_height(P.log_win), vim.api.nvim_win_get_height(P.plan_win) }")
-    T.eq(math.floor((h[1] + h[2]) * 0.4 + 0.5), h[2])
+    local h = t.lua("return vim.tbl_map(vim.api.nvim_win_get_height, { P.log_win, P.input_win, P.plan_win })")
+    T.eq(math.floor((h[1] + h[2] + h[3]) * 0.4 + 0.5), h[3])
     t.see("both", function(rows)
       local at = tui.find(rows, "─ Overview ─ Demo ──")
       return at and rows[at + 1] == "" and rows[at + 2]:find("Planned Tasks", 1, true) and rows[37]:find("^─ Status  ■ waiting")

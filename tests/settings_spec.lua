@@ -146,6 +146,7 @@ T.test("settings: the dialog changes this session, the default only when that is
     keys("<Tab>")
     local d = H.dialog()
     T.eq({ "Agent settings", " Provider   Claude Code" }, { d.title, d.lines[1] })
+    T.eq("j/k select   <CR> change   <Esc> save and exit", d.keys)
     T.eq({ " Model      CLI default", " Effort     CLI default", " [ ] Set as default" }, vim.list_slice(d.lines, 2, 4))
     keys("<CR>")
     T.eq({ " ● Claude Code", "   Codex" }, H.dialog().lines, "the demo is not offered")
@@ -176,7 +177,7 @@ T.test("settings: the dialog changes this session, the default only when that is
     T.ok(H.dialog().lines[4]:find("[x] Set as default", 1, true))
     T.eq(s.agent, settings.saved())
     keys("<Esc>")
-    T.eq({ true, "Fix \ntwo rows", "new" }, { chat.is_focused(), table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n"), s.state })
+    T.eq({ true, "Fix \ntwo rows", "new" }, { api.nvim_get_current_win() == panel.input_win, table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n"), s.state })
     -- Unchecked it is forgotten again, and the session keeps what it has.
     keys("<Tab>")
     keys("jjj<CR>")
@@ -199,8 +200,9 @@ T.test("settings: only before the first message, with no key or command for it l
     T.eq(before, s.agent)
     sherpa.chat()
     T.eq(nil, table.concat(panel.plan_lines(), "\n"):find("settings", 1, true))
+    T.eq({ "", false }, { vim.fn.maparg("<Tab>", "n"), vim.fn.maparg("<Tab>", "i", false, true).buffer == 1 }, "<Tab> is an ordinary key again")
     keys("ix<Tab>")
-    T.eq(nil, H.dialog())
+    T.eq({ nil, "x\t" }, { H.dialog(), api.nvim_get_current_line() })
     for _, name in ipairs(vim.fn.getcompletion("Sherpa ", "cmdline")) do
       T.eq(nil, name:find("setting", 1, true))
     end
@@ -232,7 +234,7 @@ T.test("settings: a missing CLI is said before anything is sent, and the goal st
     local s = H.session()
     T.ok(H.log():find("sherpa-no-claude is not on your PATH. Install it and log in, or press <Tab> to choose another agent.", 1, true))
     keys("iFix it<CR>")
-    T.eq({ "new", nil, "Fix it", true }, { s.state, s.busy, chat.text(), chat.is_open() })
+    T.eq({ "new", nil, "Fix it" }, { s.state, s.busy, chat.text() })
     keys("<Tab>")
     local d = H.dialog()
     T.ok(table.concat(d.lines, "\n"):find("! sherpa-no-claude is not on your PATH", 1, true))

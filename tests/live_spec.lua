@@ -45,7 +45,7 @@ T.test("live: the change is text in the real buffer, and edits are noticed witho
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   local wins = #normal_wins()
   local s, calls = H.to_change({ plan = { H.plan }, step = { H.fix, { type = "done" } }, review = REVIEW })
-  T.eq({ win, buf, wins + 2 }, { api.nvim_get_current_win(), api.nvim_win_get_buf(win), #normal_wins() }, "the same window and buffer, and the sidebar")
+  T.eq({ win, buf, wins + 3 }, { api.nvim_get_current_win(), api.nvim_win_get_buf(win), #normal_wins() }, "the same window and buffer, and the sidebar")
   T.eq({ "", true }, { vim.bo[buf].buftype, vim.bo[buf].modifiable }, "a normal buffer: normal editing and syntax")
   T.eq("  return a + b", api.nvim_buf_get_lines(buf, 3, 4, false)[1])
   T.eq({ "4 + SherpaAdd", "4^ -return a - b SherpaDelete" }, drawn(buf), "added is green, removed is red and virtual")

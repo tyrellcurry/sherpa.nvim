@@ -69,7 +69,7 @@ function S:log(kind, text, meta)
   end
 end
 
---- One entry in Comms for a decision or a command of the user. What they typed is logged as
+--- One entry in Chat for a decision or a command of the user. What they typed is logged as
 --- it is instead, and what was refused or only moves the view is not logged at all.
 function S:did(text)
   self:log("user", text)
@@ -82,6 +82,7 @@ end
 function S:refresh()
   if not self.closed then
     panel.render(self)
+    chat.refresh()
     live.refresh(self)
   end
 end
@@ -91,8 +92,8 @@ function S:close()
   self:refresh()
   self.closed = true
   keys.session(false)
-  chat.reset()
   panel.shutdown()
+  chat.reset()
 end
 
 function S:warn(msg)
@@ -557,7 +558,7 @@ end
 --- Show the sidebar of a new session. Nothing is started until there is a goal.
 --- @param quiet boolean|nil the goal follows at once
 function S:open(quiet)
-  chat.reset()
+  chat.start(self)
   panel.reset()
   nav.reset()
   keys.session(true)
@@ -606,7 +607,7 @@ function S:send(text, context)
   return self:request("plan", { context = context, types = { plan = true, decision = true, answer = true, clarify = true } })
 end
 
---- What comes next: what the accept key does, and what the chat key is for.
+--- What comes next: what the accept key does, and what a message is for.
 --- @return table|nil act { id, label }
 --- @return string chat
 function S:action()
@@ -877,7 +878,7 @@ function S:next()
 end
 
 --- Answer the pending decision with an option index or free text.
---- @param logged boolean|nil whether what the user wrote is in Comms already
+--- @param logged boolean|nil whether what the user wrote is in Chat already
 function S:decide(answer, logged)
   if not self:idle_guard("decide") then
     return false

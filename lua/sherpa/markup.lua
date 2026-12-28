@@ -1,4 +1,4 @@
---- Backtick markup of the Comms panel. This only makes display lines: the session and
+--- Backtick markup of the Chat panel. This only makes display lines: the session and
 --- the agent keep the raw text.
 local M = {}
 

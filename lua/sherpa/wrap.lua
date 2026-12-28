@@ -1,4 +1,4 @@
---- Row breaks for the Comms log. The window could wrap by itself ('linebreak' and
+--- Row breaks for the Chat log and the Message box. The window could wrap by itself ('linebreak' and
 --- 'breakindent'), but then the cells it leaves blank take the color of the code next to
 --- them. Here the breaks are known, so the caller can fill those cells itself.
 local M = {}
@@ -13,9 +13,10 @@ end
 --- Longer ones break after a slash, else after other punctuation, else anywhere.
 --- @param indent integer cells left blank at the start of every row but the first
 --- @param lead integer|nil cells left blank at the start of the first row
+--- @param span integer|nil cells from one row to the next, when they are more than the width
 --- @return table rows list of { from, to, pad }: byte offsets, end exclusive, and the
 --- cells left blank after the text. It also has the values it was made for.
-function M.rows(line, width, indent, tabstop, lead)
+function M.rows(line, width, indent, tabstop, lead, span)
   lead = lead or 0
   local rows = { width = width, indent = indent, tabstop = tabstop, lead = lead }
   if not line:find("\t", 1, true) and lead + vim.fn.strdisplaywidth(line) <= width then
@@ -53,7 +54,7 @@ function M.rows(line, width, indent, tabstop, lead)
   while chars[i].text do
     local c = chars[i]
     -- Tab stops count from the start of the line, over all the rows before this one.
-    local w = cells(i, #rows * width + col)
+    local w = cells(i, #rows * (span or width) + col)
     if col + w > width and i > first then
       local at = strong or weak or { i, col }
       if word and (fits(word[1]) or not (strong or weak)) then

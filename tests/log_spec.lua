@@ -233,7 +233,7 @@ end)
 
 T.test("loading: a bar under the latest message, animated, and never in the text", function()
   H.fixture()
-  screen()
+  screen(30)
   H.script({ plan = { { delay = 900, response = H.plan } } })
   sherpa.start("fix calc")
   local s = H.session()
@@ -490,7 +490,7 @@ T.test("outcomes: one short message per action, proposed and applied told apart"
   end
   T.eq(1, count("Step 1/3"), "one header per task, also after a revision")
   T.eq(1, count("Step 2/3"), "and after a discard")
-  -- Guidance belongs to Status: nothing in Comms is drawn in the hint color.
+  -- Guidance belongs to Status: nothing in Chat is drawn in the hint color.
   for _, m in ipairs(api.nvim_buf_get_extmarks(panel.log_buf, panel.ns, 0, -1, { details = true })) do
     T.ok(m[4].hl_group ~= "SherpaHint" and m[4].line_hl_group ~= "SherpaHint", "no gray text")
   end

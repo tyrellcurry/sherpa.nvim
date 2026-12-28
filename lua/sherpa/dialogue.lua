@@ -1,4 +1,4 @@
---- Wording rules for the Comms panel: the acknowledgement of a new goal, and which
+--- Wording rules for the Chat panel: the acknowledgement of a new goal, and which
 --- interim agent messages are only narration. Tool calls never get here, the provider
 --- parsers drop them by event type.
 local M = {}

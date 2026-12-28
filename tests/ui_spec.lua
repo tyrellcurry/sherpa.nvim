@@ -133,7 +133,7 @@ T.test("nav: focus moves between the code and the sidebar while the agent works"
   end
   T.eq({ { "calc.lua" }, false }, run(function()
     api.nvim_set_current_win(panel.log_win)
-  end, notes), "into Comms")
+  end, notes), "into Chat")
   T.eq({ { "calc.lua" }, false }, run(function(code)
     api.nvim_set_current_win(panel.log_win)
     api.nvim_set_current_win(code)
@@ -141,7 +141,7 @@ T.test("nav: focus moves between the code and the sidebar while the agent works"
   T.eq({ { "notes.txt" }, true }, run(function(code)
     api.nvim_win_set_cursor(code, { 3, 0 })
     api.nvim_set_current_win(panel.log_win)
-  end, notes), "who moved in a file is left there, also from Comms")
+  end, notes), "who moved in a file is left there, also from Chat")
   T.eq({ { "calc.lua" }, false }, run(function(code)
     api.nvim_win_set_cursor(code, { 3, 0 })
   end, dashboard), "a dashboard is no place to be left at")

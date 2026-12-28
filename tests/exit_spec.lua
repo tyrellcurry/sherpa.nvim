@@ -478,7 +478,7 @@ local ENDS = {
 
 T.test("exit ui: every way out closes the sidebar from every pane, idle or busy", function()
   for how, leave in pairs(ENDS) do
-    for _, pane in ipairs({ "code", "log", "status" }) do
+    for _, pane in ipairs({ "code", "log", "message", "status" }) do
       for _, busy in ipairs({ false, true }) do
         local msg = string.format("%s from %s, %s", how, pane, busy and "busy" or "idle")
         local dir = H.fixture()
@@ -497,7 +497,7 @@ T.test("exit ui: every way out closes the sidebar from every pane, idle or busy"
         end
         T.eq(busy, s.busy ~= nil, msg)
         if pane ~= "code" then
-          api.nvim_set_current_win(pane == "log" and panel.log_win or panel.plan_win)
+          api.nvim_set_current_win(({ log = panel.log_win, message = panel.input_win, status = panel.plan_win })[pane])
         end
         local text = vim.fn.getbufline(api.nvim_win_get_buf(win), api.nvim_win_get_cursor(win)[1])
         leave()
@@ -574,7 +574,7 @@ T.test("exit ui: during planning, a question, a review and a revision", function
   end
 end)
 
-T.test("exit ui: copies in splits and tabs, and an open message box, go too", function()
+T.test("exit ui: copies in splits and tabs, and the Message box, go too", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   local win = api.nvim_get_current_win()
@@ -584,7 +584,8 @@ T.test("exit ui: copies in splits and tabs, and an open message box, go too", fu
   vim.cmd("tab split")
   api.nvim_set_current_win(win)
   sherpa.chat()
-  T.ok(in_float())
+  T.eq(panel.input_win, api.nvim_get_current_win())
+  vim.cmd("split")
   T.ok(#H.sherpa_wins() >= 5)
   s:exit("keep")
   no_ui("copies")
@@ -600,7 +601,7 @@ T.test("exit ui: works when the sidebar holds the last windows", function()
     local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
     vim.o.hidden = true
     vim.cmd("close")
-    T.eq({ panel.log_win, panel.plan_win }, vim.tbl_filter(function(w)
+    T.eq({ panel.log_win, panel.input_win, panel.plan_win }, vim.tbl_filter(function(w)
       return api.nvim_win_get_config(w).relative == ""
     end, api.nvim_list_wins()), "only the sidebar is left")
     T.ok(s:exit(how))
@@ -632,7 +633,7 @@ T.test("exit ui: a prompt of the ended session cannot touch the next one", funct
   no_ui("late accept")
 
   vim.cmd("Sherpa")
-  T.ok(in_float() and vim.b.sherpa_chat, "a bare :Sherpa starts the next session instead of the old sidebar")
+  T.ok(vim.b.sherpa_chat, "a bare :Sherpa starts the next session instead of the old sidebar")
   keys("inext goal<CR>")
   T.wait(function()
     return H.session() ~= s
@@ -654,7 +655,7 @@ T.test("exit ui: Cancel and a refused Nuke leave everything where it is", functi
   s:accept()
   H.idle()
   local wins = api.nvim_list_wins()
-  for _, w in ipairs({ api.nvim_get_current_win(), panel.log_win, panel.plan_win }) do
+  for _, w in ipairs({ api.nvim_get_current_win(), panel.log_win, panel.input_win, panel.plan_win }) do
     api.nvim_set_current_win(w)
     sherpa.exit()
     keys("<Esc>")

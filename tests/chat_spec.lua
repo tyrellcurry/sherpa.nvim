@@ -254,25 +254,38 @@ T.test("chat: the draft and what it is about stay until it is sent, the history 
   local calls = H.script({ plan = { H.plan }, ask = { answer() } })
   sherpa.start("fix calc")
   local s = H.idle()
-  local win = api.nvim_get_current_win()
+  local win, box = api.nvim_get_current_win(), panel.input_win
   vim.cmd("3,5Sherpa chat")
-  keys("iabout these")
+  T.eq(box, api.nvim_get_current_win())
+  keys("iabout these<Esc>")
+  T.eq({ box, "about these", 10 }, { api.nvim_get_current_win(), chat.text(), api.nvim_win_get_cursor(box)[2] }, "<Esc> only leaves Insert mode")
   keys("<Esc>")
-  T.eq({ false, win, "about these" }, { chat.is_open(), api.nvim_get_current_win(), chat.text() })
+  T.eq({ box, "about these" }, { api.nvim_get_current_win(), chat.text() }, "and does nothing in Normal mode")
+  api.nvim_set_current_win(win)
   api.nvim_win_set_cursor(win, { 1, 0 })
   sherpa.chat()
-  T.ok(H.title(panel.pins.input):find("calc.lua:3-5", 1, true), "the line under the cursor does not replace a selection")
+  T.ok(H.title(box):find("calc.lua:3-5", 1, true), "the line under the cursor does not replace a selection")
+  keys("<Esc>")
+  api.nvim_win_set_cursor(box, { 1, 4 })
+  sherpa.panel()
+  T.eq(false, api.nvim_win_is_valid(box))
+  sherpa.panel()
+  box = panel.input_win
+  T.eq({ "about these", { 1, 4 } }, { chat.text(), api.nvim_win_get_cursor(box) }, "hiding the sidebar keeps the draft and the cursor in it")
+  T.ok(H.title(box):find("calc.lua:3-5", 1, true))
+  api.nvim_set_current_win(box)
   keys("A lines<C-j>and more<CR>")
   H.call(calls, 2)
   T.ok(calls[2].prompt:find("Message: about these lines\nand more\nIt refers to calc.lua lines 3 to 5:", 1, true))
-  T.eq({ "", false, win }, { chat.text(), chat.is_open(), api.nvim_get_current_win() })
+  T.eq({ "", box, "n" }, { chat.text(), api.nvim_get_current_win(), api.nvim_get_mode().mode }, "the box stays, empty")
+  T.eq(nil, H.title(box):find("about", 1, true))
+  api.nvim_set_current_win(win)
   sherpa.chat()
-  T.ok(H.title(panel.pins.input):find("calc.lua:1", 1, true))
+  T.ok(H.title(box):find("calc.lua:1", 1, true))
   keys("idraft<C-p>")
   T.eq("about these lines\nand more", chat.text())
   keys("i<C-n>")
   T.eq("draft", chat.text())
-  keys("<Esc>")
   -- It belongs to this session.
   s:stop()
   sherpa.start()
@@ -281,22 +294,67 @@ T.test("chat: the draft and what it is about stay until it is sent, the history 
   T.eq("", chat.text())
 end)
 
-T.test("chat: nothing is sent for an empty message", function()
+T.test("chat: nothing is sent for an empty message, and Enter also sends from Normal mode", function()
   H.fixture()
   local calls = H.script({ plan = { H.plan } })
   sherpa.start()
   keys("i  <C-j> <CR>")
-  T.eq({ 0, "new", true }, { #calls, H.session().state, chat.is_open() })
+  T.eq({ 0, "new" }, { #calls, H.session().state })
+  keys("ggcGfix it<Esc><CR>")
+  H.idle()
+  T.eq({ 1, "fix it" }, { #calls, H.session().goal })
 end)
 
 T.test("chat: exiting says that a draft is lost", function()
   H.fixture()
   H.to_change({ plan = { H.plan }, step = { H.fix } })
   sherpa.chat()
-  keys("inot sent")
-  keys("<Esc>")
+  keys("inot sent<Esc>")
   sherpa.exit()
   T.ok(table.concat(H.dialog().lines, "\n"):find("! The message that you have not sent will be lost.", 1, true))
+end)
+
+T.test("chat: a goal that cannot be sent goes below the draft that is there", function()
+  H.fixture()
+  sherpa.setup({ mappings = false, providers = { claude = { cmd = { "sherpa-no-claude" } } } })
+  sherpa.start()
+  keys("imine<Esc>")
+  sherpa.start("fix it")
+  T.eq({ "mine\nfix it", "new", panel.input_win }, { chat.text(), H.session().state, api.nvim_get_current_win() })
+end)
+
+T.test("chat: a file that is opened from the box goes to the code window, and the box stays", function()
+  local dir = H.fixture()
+  vim.cmd.edit("calc.lua")
+  vim.fn.writefile({ "one", "two" }, dir .. "/other.lua")
+  local win = api.nvim_get_current_win()
+  H.to_change({ plan = { H.plan }, step = { H.fix } }, { follow = false })
+  api.nvim_set_current_win(panel.input_win)
+  keys("ia draft<Esc>")
+  vim.cmd("edit +2 other.lua")
+  vim.wait(20)
+  T.eq({ win, "other.lua", { 2, 0 } }, { api.nvim_get_current_win(), vim.fn.expand("%:t"), api.nvim_win_get_cursor(0) })
+  T.eq({ chat.buf, "a draft" }, { api.nvim_win_get_buf(panel.input_win), chat.text() })
+  T.ok(panel.pins.box_foot and H.title(panel.input_win):find("Message", 1, true))
+  T.eq({ "", "" }, { vim.wo[win].winbar, vim.wo[win].statuscolumn }, "with none of the look of the box")
+end)
+
+T.test("chat: a box that the user closes comes back with its draft", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local win = api.nvim_get_current_win()
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix } })
+  api.nvim_set_current_win(panel.input_win)
+  keys("ia draft<Esc>")
+  vim.cmd("close")
+  vim.wait(20)
+  T.eq({ true, nil, nil }, { panel.is_open(), panel.input_win, panel.pins.box_foot })
+  s:refresh()
+  T.ok(table.concat(panel.plan_lines(), "\n"):find(":Sherpa chat write a message", 1, true))
+  api.nvim_set_current_win(win)
+  vim.cmd("Sherpa chat")
+  T.eq({ panel.input_win, "a draft" }, { api.nvim_get_current_win(), api.nvim_get_current_line() })
+  T.ok(panel.pins.box_foot)
 end)
 
 local CHILD = [[
@@ -315,6 +373,7 @@ require("sherpa").setup({ provider = "fake", providers = { fake = { script = fun
   end
   return { delay = 700, response = { type = "answer", text = "Because of the sign." } }
 end } } })
+P = require("sherpa.panel")
 S = function() return require("sherpa").session end
 AT = function() return { vim.fn.expand("%:t"), vim.api.nvim_get_mode().mode, vim.api.nvim_win_get_cursor(0) } end
 ]]
@@ -323,55 +382,261 @@ T.test("chat: on a real screen, from the greeting to an answer", function()
   tui.with(CHILD, 120, 40, function(t)
     local find = tui.find
     t.keys(" ss")
-    t.see("the greeting above the box, and the box above the Overview", function(rows)
-      local hello, box, over = find(rows, "What are we working on today? Let's make a plan."), find(rows, "Your goal. <Tab> for the agent settings"), find(rows, "─ Overview ─ Demo ──")
-      return hello and box and over and hello < box and box == over - 2 and find(rows, "<Tab> agent settings") and find(rows, "waiting for you: say what to work on")
+    t.see("the greeting above the box, and the box apart from the Overview", function(rows)
+      local hello, box, over = find(rows, "What are we working on today? Let's make a plan."), find(rows, "╭─ Message ──"), find(rows, "─ Overview ─ Demo ──")
+      return hello and box and over and hello < box and rows[box - 1] == "" and rows[over - 1] == ""
+        and rows[box + 1]:find("^│ Your goal. <Tab> for the agent settings +│$")
+        and over - box == 6 and rows[over - 2]:find("^╰──.*──╯$")
+        and find(rows, "<Tab> agent settings") and find(rows, "waiting for you: say what to work on")
     end)
     T.eq("i", t.lua("return AT()")[2])
     T.eq(vim.NIL, t.lua("return S().busy"))
-    -- It grows with the text, up to a limit, and Comms stays in view above it.
+    -- It grows with the text, up to a limit, and Chat stays in view above it.
     local function box_rows()
-      return t.lua("return vim.api.nvim_win_get_height(require('sherpa.panel').pins.input)")
+      return t.lua("return vim.api.nvim_win_get_height(P.input_win)")
     end
-    T.eq(2, box_rows(), "with its title")
-    t.keys("one<C-j>two")
-    T.eq(3, box_rows())
-    t.keys(("<C-j>more"):rep(12))
-    T.eq(9, box_rows())
-    t.see("its last rows and the end of Comms", function(rows)
-      return find(rows, "more") and find(rows, "Let's make a plan.")
+    T.eq(5, box_rows(), "with its title and its border")
+    t.keys("one<C-j>two<C-j>three")
+    T.eq(5, box_rows())
+    t.keys("<C-j>four")
+    T.eq(6, box_rows())
+    t.keys(("<C-j>more"):rep(12) .. "<C-j>last")
+    T.eq(10, box_rows())
+    t.see("its last rows above the border, and the end of Chat", function(rows)
+      local at = find(rows, "│ last ")
+      return at and rows[at + 1]:find("^╰──") and find(rows, "Let's make a plan.")
     end)
     t.keys("<Esc>")
-    t.see("no box", function(rows)
-      return not find(rows, "more") and find(rows, "say what to work on")
+    t.see("the same box in Normal mode", function(rows)
+      return find(rows, "│ last ") and find(rows, "i write") and find(rows, "<leader>sq exit")
     end)
-    T.eq({ "calc.lua", "n", { 4, 5 } }, t.lua("return AT()"), "back in the code, where the cursor was")
-    t.keys(" ss")
-    t.see("the draft again", function(rows)
-      return find(rows, "more")
+    T.eq({ "message", "n", { 17, 3 } }, t.lua("return AT()"))
+    t.keys("<C-w>h")
+    T.eq({ "calc.lua", "n", { 4, 5 } }, t.lua("return AT()"), "in the code the cursor is where it was")
+    t.keys("<C-w>l<C-w>j")
+    t.lua("vim.api.nvim_set_current_win(P.input_win)")
+    T.eq({ "message", "n", { 17, 3 } }, t.lua("return AT()"), "and so is the one in the draft")
+    t.keys("ggVGcFix add<CR>")
+    t.see("the goal and the plan, with an empty box", function(rows)
+      return find(rows, "Goal: Fix add") and find(rows, "Plan proposed: A plan.") and find(rows, "<leader>sa accept the plan") and find(rows, "│ Ask or change it ")
     end)
-    t.keys("<C-u>" .. ("\127\21"):rep(13) .. "Fix add")
-    t.keys("<CR>")
-    t.see("the goal and the plan", function(rows)
-      return find(rows, "Goal: Fix add") and find(rows, "Plan proposed: A plan.") and find(rows, "<leader>sa accept the plan")
-    end)
-    T.eq({ "calc.lua", "n", { 4, 5 } }, t.lua("return AT()"), "sending goes back to the code too")
+    T.eq({ "message", "n", { 1, 0 } }, t.lua("return AT()"), "the cursor stays in the box, in Normal mode")
+    T.eq(5, box_rows())
 
     -- About a selection, while the agent works.
     t.keys(" sa")
     t.see("the work", function(rows)
-      return find(rows, "||||") and find(rows, "<leader>sc ask or steer") and find(rows, ":Sherpa cancel stop the agent")
+      return find(rows, "||||") and find(rows, "│ Ask or steer ") and find(rows, ":Sherpa cancel stop the agent") and not find(rows, "<leader>sc")
     end)
-    t.keys("Vj sc")
-    t.see("what it is about, over the loading bar", function(rows)
-      return find(rows, "calc.lua:4-5") and find(rows, "Ask, or say what to change") and find(rows, "||||")
+    t.keys("<C-w>hVj:Sherpa chat<CR>")
+    t.see("what it is about, below the loading bar", function(rows)
+      return find(rows, "╭─ Message ─ about calc.lua:4-5 ──") and find(rows, "||||")
     end)
     t.keys("why?<CR>")
     t.see("the question and the loading bar", function(rows)
       return find(rows, "why?") and find(rows, "[about calc.lua lines 4 to 5]") and find(rows, "||||") and find(rows, "replying to you")
     end)
+    -- The next message is written while the answer comes in.
+    t.keys("iand then")
+    local before = t.lua("return AT()")
     t.see("the answer, and the work that goes on", function(rows)
-      return find(rows, "Because of the sign.") and find(rows, "preparing the next change")
+      return find(rows, "Because of the sign.") and find(rows, "preparing the next change") and find(rows, "│ and then ")
     end)
+    T.eq(before, t.lua("return AT()"), "a reply moves nothing in the box")
+    t.keys("?")
+    T.eq("and then?", t.lua("return require('sherpa.chat').text()"))
+  end)
+end)
+
+T.test("chat: Chat, the Message box and the Overview are three windows, in both directions", function()
+  for _, own in ipairs({ false, true }) do
+    -- With the usual mappings of a config, and with none.
+    local maps = own and "vim.keymap.set('n', '<C-j>', '<C-w>j', { desc = 'mine' }) vim.keymap.set('n', '<C-k>', '<C-w>k', { desc = 'mine' })\n" or ""
+    for _, laststatus in ipairs({ 2, 3 }) do
+      tui.with(maps .. "vim.o.laststatus = " .. laststatus .. "\n" .. CHILD, 110, 32, function(t)
+        local function at(key, want)
+          t.keys(key)
+          local now = t.lua([[
+            local names = { [P.log_win] = "chat", [P.input_win] = "message", [P.plan_win] = "overview" }
+            return { names[vim.api.nvim_get_current_win()] or "code", vim.api.nvim_get_mode().mode }
+          ]])
+          T.eq({ want, "n" }, now, string.format("%s, laststatus %d, %s mappings", key, laststatus, own and "own" or "no"))
+        end
+        t.keys(" ssA draft<C-j>of two lines")
+        at("<Esc>", "message")
+        for _, keys in ipairs({ { "<C-j>", "<C-k>" }, { "<C-w>j", "<C-w>k" }, { "<C-w><C-j>", "<C-w><C-k>" }, { "<C-w>\27[B", "<C-w>\27[A" }, { "<C-w>w", "<C-w>W" } }) do
+          at(keys[2], "chat")
+          at(keys[1], "message")
+          at(keys[1], "overview")
+          at(keys[2], "message")
+        end
+        at("2<C-k>", "chat")
+        at("2<C-j>", "overview")
+        at("<C-w>h", "code")
+        t.keys("<C-w>b")
+        at("<C-k>", "message")
+        T.eq({ { "A draft", "of two lines" }, { 2, 11 } }, t.lua("return { vim.api.nvim_buf_get_lines(0, 0, -1, false), vim.api.nvim_win_get_cursor(0) }"), "the draft and its cursor stay")
+        -- In Insert mode <C-j> is only a new line.
+        t.keys("A<C-j>x")
+        T.eq({ "A draft", "of two lines", "x" }, t.lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)"))
+        T.eq(own and "mine" or "Agent: the section below", t.lua("return vim.fn.maparg('<C-j>', 'n', false, true).desc"))
+      end)
+    end
+  end
+end)
+
+T.test("chat: the box is a buffer to edit like any other", function()
+  tui.with(CHILD, 120, 40, function(t)
+    local function text()
+      return t.lua("return vim.api.nvim_buf_get_lines(require('sherpa.chat').buf, 0, -1, false)")
+    end
+    local function did(keys, want, why)
+      t.keys(keys)
+      T.eq(want, text(), (why or "") .. " " .. keys)
+      T.eq("message", t.lua("return AT()")[1])
+    end
+    t.keys(" ss")
+    did("rename foo in foo and foo<Esc>", { "rename foo in foo and foo" })
+    did("0wcwbar<Esc>u", { "rename foo in foo and foo" }, "undo")
+    did(":s/foo/bar/g<CR>", { "rename bar in bar and bar" }, "a command")
+    did("u", { "rename foo in foo and foo" })
+    did("<C-r>", { "rename bar in bar and bar" }, "redo")
+    did("0wciwbaz<Esc>w.", { "rename baz baz bar and bar" }, "a text object and a repeat")
+    did("yyp", { "rename baz baz bar and bar", "rename baz baz bar and bar" }, "yank and put")
+    did("ggVGJ", { "rename baz baz bar and bar rename baz baz bar and bar" }, "a linewise selection")
+    did("0vee\"ad", { " baz bar and bar rename baz baz bar and bar" }, "a characterwise one, into a register")
+    did("$\"ap", { " baz bar and bar rename baz baz bar and barrename baz" })
+    did("0x:%s/ /\\r/g<CR>", vim.split("baz bar and bar rename baz baz bar and barrename baz", " "))
+    did("gg<C-v>GI- <Esc>", vim.tbl_map(function(w)
+      return "- " .. w
+    end, vim.split("baz bar and bar rename baz baz bar and barrename baz", " ")), "a blockwise one")
+    did("ggdGqqihi <Esc>q2@q", { "hihihi   " }, "a macro: q records")
+    t.keys("<C-w>hgg0y$<C-w>b<C-w>k")
+    did("ggVp", { "local M = {}" }, "text from the code")
+    t.keys("yy<C-w>h")
+    T.eq("local M = {}\n", t.lua("return vim.fn.getreg('\"')"), "and back")
+    T.eq("n", t.lua("return AT()")[2])
+  end)
+end)
+
+T.test("chat: long text wraps inside of the border, and scrolls with the cursor above it", function()
+  tui.with(CHILD, 120, 40, function(t)
+    --- The rows of text in the box, and whether the border is whole.
+    local function box()
+      local rows, out = t.rows(), {}
+      local from = tui.find(rows, "╭─ Message ──")
+      local i = from + 1
+      while rows[i]:find("^│") do
+        out[#out + 1] = rows[i]:match("^│ (.*) │$") or error("text in the border:\n" .. t.screen())
+        i = i + 1
+      end
+      T.ok(rows[from]:find("──╮$") and rows[i]:find("^╰──.*──╯$"), t.screen())
+      return out
+    end
+    --- The row of the box that the cursor is on.
+    local function cursor()
+      return t.lua("return vim.fn.winline()")
+    end
+    local words = {}
+    for i = 1, 90 do
+      words[i] = "word" .. i
+    end
+    t.keys(" ss" .. table.concat(words, " "))
+    vim.wait(60)
+    local rows = box()
+    T.eq({ 8, 8 }, { #rows, cursor() })
+    T.ok(vim.trim(rows[8]):find("word90$"), "the end is in view")
+    T.eq({ table.concat(words, " ") }, t.lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)"), "it is one line")
+    -- Every word is there once, whole, on the way to the top.
+    local seen = {}
+    t.keys("<Esc>")
+    for _ = 1, 90 do
+      for _, row in ipairs(box()) do
+        for w in row:gmatch("%S+") do
+          seen[w] = true
+        end
+      end
+      T.ok(cursor() <= 8, "never on the border")
+      t.keys("b")
+    end
+    vim.wait(60)
+    T.eq("word1", box()[1]:match("^%S+"))
+    for _, w in ipairs(words) do
+      T.ok(seen[w], w .. " is never in view")
+      seen[w] = nil
+    end
+    T.eq({}, seen, "no word is broken")
+    -- The wheel scrolls the text and takes the cursor along.
+    t.lua("vim.o.mouse = 'a'")
+    t.keys("G$")
+    local row = t.lua("return vim.api.nvim_win_get_position(P.input_win)[1]") + 4
+    for _ = 1, 4 do
+      t.keys(string.format("\27[<64;100;%dM", row))
+      T.ok(cursor() <= 8, "never on the border")
+    end
+    vim.wait(60)
+    T.eq("word1", box()[1]:match("^%S+"), "up to the start")
+    -- Narrow, wide, and without the text: it is wrapped again and shrinks.
+    for _, width in ipairs({ 30, 70, 24 }) do
+      t.keys(":vertical resize " .. width .. "<CR>")
+      vim.wait(80)
+      T.eq(width - 6, vim.fn.strdisplaywidth(box()[1]), "as wide as the box")
+    end
+    t.keys("ggdG")
+    vim.wait(60)
+    T.eq(3, #box())
+    t.keys("i" .. ("x"):rep(18))
+    vim.wait(60)
+    T.eq({ ("x"):rep(18), 1 }, { box()[1], cursor() }, "a full row, with the cursor right after it")
+    t.keys("y")
+    vim.wait(60)
+    T.eq({ ("x"):rep(18), "y", 2 }, { box()[1], vim.trim(box()[2]), cursor() })
+  end)
+end)
+
+T.test("chat: the box stays at every size of the terminal, with the draft in it", function()
+  tui.with(CHILD, 120, 40, function(t)
+    t.keys(" ssdraft one<C-j>draft two")
+    t.keys("<Esc>")
+    for _, size in ipairs({ { 120, 24 }, { 80, 24 }, { 80, 16 }, { 60, 12 }, { 120, 40 } }) do
+      t.lua("vim.o.columns, vim.o.lines = ...", size[1], size[2])
+      vim.wait(80)
+      local now = t.lua([[
+        local h = vim.api.nvim_win_get_height
+        local foot = P.pins.box_foot and vim.api.nvim_win_get_config(P.pins.box_foot)
+        return { box = h(P.input_win), log = h(P.log_win), plan = h(P.plan_win), cursor = vim.api.nvim_win_get_cursor(P.input_win), row = vim.fn.winline(), foot = foot and foot.row - (foot.relative == "editor" and vim.api.nvim_win_get_position(P.input_win)[1] + 1 or 0) }
+      ]])
+      local when = size[1] .. "x" .. size[2] .. " " .. vim.inspect(now)
+      T.ok(now.box >= 2 and now.log >= 2 and now.plan >= 2, when)
+      T.eq({ 2, 8 }, now.cursor, when)
+      T.ok(now.row <= math.max(1, now.box - 2), "the cursor is in view, " .. when)
+      T.eq(now.box > 2 and now.box - 1 or nil, now.foot, "the border is at its end, " .. when)
+    end
+    T.eq({ "message", "n", { 2, 8 } }, t.lua("return AT()"))
+  end)
+end)
+
+T.test("chat: the settings come back to the draft as it was, also from Normal mode", function()
+  tui.with(CHILD, 120, 40, function(t)
+    t.keys(" ssone two<C-j>three\27[D\27[D")
+    t.keys("<Tab>")
+    t.see("the settings", function()
+      return t.screen():find("<Esc> save and exit ─╯", 1, true)
+    end)
+    t.keys("<Esc>")
+    T.eq({ "message", "i", { 2, 3 } }, t.lua("return AT()"))
+    t.keys("X<Esc>")
+    T.eq({ "message", "n", { 2, 3 } }, t.lua("return AT()"))
+    t.keys("<Tab>")
+    T.ok(t.lua("return vim.b.sherpa_dialog"))
+    t.keys("<Esc>")
+    T.eq({ "message", "n", { 2, 3 } }, t.lua("return AT()"))
+    T.eq("one two\nthrXee", t.lua("return require('sherpa.chat').text()"))
+    t.keys("<CR>")
+    t.see("the plan", function(rows)
+      return tui.find(rows, "accept the plan")
+    end)
+    t.keys("<Tab>")
+    T.eq({ "message", "n" }, vim.list_slice(t.lua("return AT()"), 1, 2), "there are no settings after that")
   end)
 end)

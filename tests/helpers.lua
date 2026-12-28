@@ -153,6 +153,16 @@ function H.title(win)
   return vim.trim(bar.str)
 end
 
+--- Where a pinned window is in the section `win`. Before Neovim 0.12 it is placed on the screen.
+function H.pin(pinned, win)
+  local c = vim.api.nvim_win_get_config(pinned)
+  if c.relative == "editor" then
+    local pos = vim.api.nvim_win_get_position(win)
+    c.relative, c.win, c.row, c.col = "win", win, c.row - pos[1] - 1, c.col - pos[2]
+  end
+  return c
+end
+
 --- The Status row at the bottom of the Overview.
 function H.status()
   for _, l in ipairs(require("sherpa.panel").foot_lines()) do

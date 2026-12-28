@@ -1,4 +1,4 @@
---- What the agent is doing right now, in a few words for the loading bar in Comms. The
+--- What the agent is doing right now, in a few words for the loading bar in Chat. The
 --- words only come from events the agent sent and from what the turn is for: no file
 --- names, no commands and no guesses about how far it is.
 local M = {}

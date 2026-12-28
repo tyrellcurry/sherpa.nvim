@@ -69,8 +69,9 @@ function M.open(child, columns, lines)
   end
   --- Type keys. Returns when they are all handled.
   function t.keys(k)
+    connect() -- keys that are typed before it has started are not handled like typed ones
     t.send(k)
-    vim.wait(15)
+    vim.wait(k:find("<Esc>$") and 75 or 15) -- until Neovim knows that no other key begins with it
     no_prompt(" after " .. k)
     t.lua("return 1")
   end
