@@ -60,6 +60,8 @@ function M.setup_highlights()
     SherpaTitle = "Title",
     SherpaStep = "Title",
     SherpaDivider = "WinSeparator",
+    SherpaLoading = "Title",
+    SherpaLoadingMuted = "NonText",
     SherpaUser = "Identifier",
     SherpaAgent = "Normal",
     SherpaAgentName = "Special",

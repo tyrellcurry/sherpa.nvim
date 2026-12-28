@@ -6,6 +6,7 @@
 --- a turn only starts from an explicit user action. The exceptions are read-only: the
 --- single automatic retry of a proposal the editor rejected before showing it, and the
 --- Final Review when the agent says that no further change is needed.
+local activity = require("sherpa.activity")
 local config = require("sherpa.config")
 local protocol = require("sherpa.protocol")
 local provider = require("sherpa.provider")
@@ -39,7 +40,7 @@ function S.new(goal)
   self.proposal = nil
   self.pending_decision = nil
   self.findings = nil -- what the Final Review wants fixed
-  self.notice = nil -- guidance shown under Status until the next action
+  self.notice = nil -- guidance shown above Status until the next action
   self.busy = nil
   self.resume = nil
   self.req_id = 0
@@ -133,7 +134,15 @@ function S:request(kind, extra)
   local id = self.req_id
   local prompt = protocol.build(self, kind, extra)
   self.last_prompt = prompt
-  self.busy = { kind = kind, id = id, started = vim.uv.now(), origin = nav.snapshot(), prev_state = self.state, said = {} }
+  self.busy = {
+    kind = kind,
+    id = id,
+    started = vim.uv.now(),
+    activity = activity.new(kind),
+    origin = nav.snapshot(),
+    prev_state = self.state,
+    said = {},
+  }
   self.notice = nil
   if RESUMABLE[kind] then
     self.resume = { kind = kind, extra = extra }
@@ -152,6 +161,12 @@ function S:request(kind, extra)
         b.said[flat(text)] = true
         self:say("agent", text)
         self:log("agent", text)
+      end
+    end,
+    -- Only for the loading bar, which reads it. It is never logged or sent to the agent.
+    on_activity = function(what)
+      if self.busy and self.busy.id == id then
+        activity.push(self.busy.activity, what)
       end
     end,
     on_done = function(err, text)

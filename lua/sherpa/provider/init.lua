@@ -5,7 +5,8 @@ local M = {}
 --- Run one agent turn.
 --- request: { kind, prompt, cwd, session }
 --- callbacks: on_message(text) for what the agent says before its reply, never for
---- tool calls or progress, and on_done(err, text)
+--- tool calls or progress, on_activity(what) for the kind of thing it does now, see
+--- activity.lua, or nil when that is over, and on_done(err, text)
 --- @return { cancel: fun() }
 function M.run(request, callbacks)
   local name = config.options.provider

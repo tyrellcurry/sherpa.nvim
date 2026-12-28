@@ -1,3 +1,4 @@
+local activity = require("sherpa.activity")
 local config = require("sherpa.config")
 local protocol = require("sherpa.protocol")
 local util = require("sherpa.util")
@@ -41,26 +42,51 @@ end
 
 -- A parser reads the event stream of one CLI. Only what the agent says is passed on,
 -- as emit(text). Tool calls, tool results, reasoning and progress are other event types
--- and are dropped here.
+-- and are dropped here, except that act(what) tells which kind of thing the agent does
+-- now, see activity.lua, and act(nil) that it is over.
 M.parsers = {}
 
---- `claude -p --output-format stream-json --verbose`
+--- `claude -p --output-format stream-json --verbose --include-partial-messages`. Without
+--- the last flag there are no stream events, and nothing tells when the reply is written.
 function M.parsers.claude()
   local final, last_text, err
+  local partial -- the start of the text that is being streamed
   local said = messages()
   return {
-    line = function(line, emit)
+    line = function(line, emit, act)
       local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
       if not ok or type(ev) ~= "table" then
         return
       end
-      if ev.type == "assistant" and type(ev.message) == "table" and type(ev.message.content) == "table" then
+      if ev.type == "stream_event" and type(ev.event) == "table" then
+        local block, delta = ev.event.content_block, ev.event.delta
+        if ev.event.type == "content_block_start" and type(block) == "table" then
+          partial = block.type == "text" and "" or nil
+          if block.type == "tool_use" then
+            act(activity.of_tool(block.name))
+          else
+            act(nil)
+          end
+        elseif partial and type(delta) == "table" and str(delta.text) then
+          partial = partial .. delta.text
+          local what = activity.of_text(partial)
+          if what then
+            act(what)
+          end
+          if what or #partial > 200 then
+            partial = nil
+          end
+        end
+      elseif ev.type == "user" then
+        act(nil) -- the results of its tool calls
+      elseif ev.type == "assistant" and type(ev.message) == "table" and type(ev.message.content) == "table" then
         for _, c in ipairs(ev.message.content) do
           if c.type == "text" and str(c.text) then
             last_text = c.text
             said.add(c.text, emit)
           elseif c.type == "tool_use" then
             said.release(emit)
+            act(activity.of_tool(c.name))
           end
         end
       elseif ev.type == "result" then
@@ -85,12 +111,25 @@ function M.parsers.codex()
   local last_text, err
   local said = messages()
   return {
-    line = function(line, emit)
+    line = function(line, emit, act)
       local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
       if not ok or type(ev) ~= "table" then
         return
       end
       local item = type(ev.item) == "table" and ev.item or nil
+      local what = item
+        and (
+          item.type == "command_execution" and activity.of_command(str(item.command) or "")
+          or item.type == "web_search" and "web"
+          or item.type == "mcp_tool_call" and "tool"
+        )
+      if what then
+        -- Some items are only reported when they are over. They count too.
+        act(what)
+        if ev.type == "item.completed" then
+          act(nil)
+        end
+      end
       if ev.type == "item.completed" and item and item.type == "agent_message" and str(item.text) then
         last_text = item.text
         said.add(item.text, emit)
@@ -159,6 +198,18 @@ function M.run(pconf, request, callbacks)
       end
     end)
   end
+  local doing
+  local function act(what)
+    if what == doing then
+      return
+    end
+    doing = what
+    vim.schedule(function()
+      if not state.cancelled then
+        callbacks.on_activity(what)
+      end
+    end)
+  end
   local function feed(data)
     pending = pending .. data
     while true do
@@ -169,7 +220,7 @@ function M.run(pconf, request, callbacks)
       local line = pending:sub(1, nl - 1)
       pending = pending:sub(nl + 1)
       if line ~= "" then
-        parser.line(line, emit)
+        parser.line(line, emit, act)
       end
     end
   end
@@ -191,7 +242,7 @@ function M.run(pconf, request, callbacks)
     end,
   }, function(res)
     if pending ~= "" then
-      parser.line(pending, emit)
+      parser.line(pending, emit, act)
     end
     local text, perr = parser.finish(emit)
     if state.cancelled then

@@ -13,6 +13,7 @@ M.defaults = {
         "--output-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
         "--tools",
         "Read,Grep,Glob",
         "--permission-mode",

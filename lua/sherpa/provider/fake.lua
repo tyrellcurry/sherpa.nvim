@@ -1,6 +1,6 @@
 --- Deterministic in-process provider used by tests and by the token-free demo.
---- A script is function(request) -> { messages = { string... }, response = table|string,
---- error = string, delay = ms, hang = boolean }.
+--- A script is function(request) -> { messages = { string... }, activity = string,
+--- response = table|string, error = string, delay = ms, hang = boolean }.
 local M = {}
 
 function M.run(pconf, request, callbacks)
@@ -19,6 +19,9 @@ function M.run(pconf, request, callbacks)
     end
     for _, text in ipairs(step.messages or {}) do
       callbacks.on_message(text)
+    end
+    if step.activity then
+      callbacks.on_activity(step.activity)
     end
     if step.hang then
       return
