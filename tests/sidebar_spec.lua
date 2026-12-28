@@ -818,6 +818,7 @@ T.test("borders: a file opened from the sidebar does not inherit its look", func
   local wo = vim.wo[api.nvim_get_current_win()]
   T.eq({ "", "", "", true }, { wo.statuscolumn, wo.winhighlight, wo.winbar, wo.number })
   vim.cmd("close")
+  api.nvim_set_current_win(win) -- every window has its own global value
   vim.o.number = false
 end)
 

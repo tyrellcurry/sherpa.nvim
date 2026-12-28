@@ -10,7 +10,9 @@ function M.open(child, columns, lines)
   vim.o.columns, vim.o.lines, vim.o.laststatus, vim.o.cmdheight = columns, lines + 2, 2, 1
   vim.cmd("silent tabnew | silent tabonly")
   local win = vim.api.nvim_get_current_win()
-  vim.api.nvim_set_option_value("statuscolumn", "", { win = win })
+  for name, value in pairs({ statuscolumn = "", number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0" }) do
+    vim.api.nvim_set_option_value(name, value, { win = win })
+  end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_win_set_buf(win, buf)
   -- A socket path has to be short.
@@ -42,6 +44,8 @@ function M.open(child, columns, lines)
       T.wait(function()
         return vim.rpcrequest(chan, "nvim_get_vvar", "vim_did_enter") == 1
       end, "its start")
+      local size = vim.rpcrequest(chan, "nvim_exec_lua", "return { vim.o.columns, vim.o.lines }", {})
+      T.eq({ columns, lines }, size, "the other Neovim has the size that was asked for")
     end
   end
   --- Only this call is answered at a hit-enter prompt. Any other one would wait for ever.
