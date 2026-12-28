@@ -197,25 +197,43 @@ T.test("dialogs: padded on both sides of the border, at every size, and gone as 
   T.eq("decision", s.state)
 end)
 
-T.test("dialogs: the first prompt has the name and the version above its border", function()
+T.test("dialogs: the first prompt has the name in the middle of the room above its border", function()
   H.fixture()
   H.script({ plan = { H.plan } })
-  for _, size in ipairs({ { 160, 50, true }, { 60, 14, true }, { 60, 13, false } }) do
+  local name = "Sherpa ⛰︎ AI pairing for Neovim"
+  -- The room outside the border, which is the same above and below it.
+  for _, size in ipairs({ { 160, 50, 3 }, { 60, 17, 3 }, { 60, 16, 1 }, { 60, 13, 1 }, { 60, 12, 0 } }) do
     vim.o.columns, vim.o.lines = size[1], size[2]
     sherpa.start()
     local d = H.dialog()
-    T.eq({ "Agent: what do you want to build or change?", size[3] and "Sherpa V1.x.x" or nil }, { d.title, d.heading })
-    local text, frame = api.nvim_win_get_config(d.win), api.nvim_win_get_config(d.frame)
-    T.eq(size[3] and 4 or 3, text.row - frame.row)
-    T.eq(#api.nvim_buf_get_lines(api.nvim_win_get_buf(d.frame), 0, -1, false) + 1, frame.height, "and a blank row below it")
-    if size[3] then
-      local rows = api.nvim_buf_get_lines(api.nvim_win_get_buf(d.frame), 0, 3, false)
-      T.eq("", rows[1], "with room above it")
-      T.eq(rows[2]:find("Sherpa", 1, true) - 1, api.nvim_strwidth(rows[3]:match("^(.-)Agent")), "in line with the title")
+    local room = size[3]
+    local rows = api.nvim_buf_get_lines(api.nvim_win_get_buf(d.frame), 0, -1, false)
+    local top, bottom
+    for i, row in ipairs(rows) do
+      top = top or row:find("╭", 1, true) and i
+      bottom = row:find("╰", 1, true) and i or bottom
+    end
+    local frame = api.nvim_win_get_config(d.frame)
+    T.eq({ room, room }, { top - 1, frame.height - bottom }, "the same above and below at " .. size[2] .. " lines")
+    T.eq({ "Agent: what do you want to build or change?", room > 0 and name or nil }, { d.title, d.heading })
+    T.ok(frame.height <= size[2] - 1, "it fits the screen")
+    local inner = room > 0 and 1 or 0
+    T.eq(top + inner, api.nvim_win_get_config(d.win).row - frame.row, "the text is in the border")
+    if room > 0 then
+      local at = (room + 1) / 2
+      for i = 1, top - 1 do
+        T.eq(i == at and name or "", vim.trim(rows[i]), "in the middle")
+      end
+      T.eq(rows[at]:find("Sherpa", 1, true) - 1, api.nvim_strwidth(rows[top]:match("^(.-)Agent")), "in line with the title")
     end
     vim.cmd.stopinsert()
     api.nvim_win_close(d.win, true)
   end
+  vim.o.columns, vim.o.lines = 28, 50
+  sherpa.start()
+  T.ok(H.dialog().heading:find("^Sherpa ⛰︎ .*…$"), "it is cut on a narrow screen")
+  vim.cmd.stopinsert()
+  vim.cmd("close")
   vim.o.columns, vim.o.lines = 160, 50
   sherpa.start("fix calc")
   H.idle()

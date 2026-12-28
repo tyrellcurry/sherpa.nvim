@@ -3,7 +3,6 @@ local config = require("sherpa.config")
 local M = {}
 
 M.session = nil
-M.version = "1.x.x" -- a placeholder while this is a prototype
 
 local function notify(msg, level)
   vim.notify("Agent: " .. msg, level or vim.log.levels.WARN)
@@ -161,7 +160,7 @@ function M.start(goal)
     M.setup_highlights()
     M.session = require("sherpa.session").new(text)
     M.session:start()
-  end, { heading = "Sherpa V" .. M.version })
+  end, { heading = "Sherpa ⛰︎ AI pairing for Neovim" })
 end
 
 --- The one key that moves a session forward: accept what is under review,

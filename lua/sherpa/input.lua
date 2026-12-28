@@ -31,9 +31,19 @@ local function footer_pieces(keys, room)
   return out, used
 end
 
+--- `text` in at most `width` cells.
+local function fit(text, width)
+  local cut = text
+  while vim.api.nvim_strwidth(text) > width and cut ~= "" do
+    cut = vim.fn.strcharpart(cut, 0, vim.fn.strcharlen(cut) - 1, true)
+    text = cut .. "…"
+  end
+  return text
+end
+
 --- Draw the border of a dialog into `buf`.
---- @param size table { width, height } of the window, { x, y }: the room outside the border,
---- and head: the rows for a heading above it
+--- @param size table { width, height } of the window, and { x, y }: the room outside the
+--- border. A heading is in the middle of the room above it.
 local function draw_frame(buf, size, opts)
   local line = size.width - 2 * size.x - 2 -- between the corners
   local lines, marks = {}, {}
@@ -47,19 +57,16 @@ local function draw_frame(buf, size, opts)
     lines[#lines + 1] = text
   end
   local B = "SherpaFloatBorder"
-  for _ = 1, size.y do
-    lines[#lines + 1] = ""
+  for i = 1, size.y do
+    if opts.heading and i == (size.y + 1) / 2 then
+      row({ { "   " }, { fit(opts.heading, line - 4), "SherpaFloatTitle" } }) -- over the title
+    else
+      lines[#lines + 1] = ""
+    end
   end
-  if size.head > 0 then
-    row({ { "   " }, { opts.heading, "SherpaFloatTitle" } }) -- over the title
-  end
-  local title, cut = opts.title, opts.title
-  while vim.api.nvim_strwidth(title) > line - 4 and cut ~= "" do
-    cut = vim.fn.strcharpart(cut, 0, vim.fn.strcharlen(cut) - 1)
-    title = cut .. "…"
-  end
+  local title = fit(opts.title, line - 4)
   row({ { "╭─", B }, { " " .. title .. " ", "SherpaFloatTitle" }, { string.rep("─", line - 3 - vim.api.nvim_strwidth(title)) .. "╮", B } })
-  for _ = 1, size.height - 2 * size.y - size.head - 2 do
+  for _ = 1, size.height - 2 * size.y - 2 do
     row({ { "│", B }, { string.rep(" ", line) }, { "│", B } })
   end
   local pieces, used = footer_pieces(opts.footer, line - 2)
@@ -86,7 +93,7 @@ local function scratch(name)
 end
 
 --- @param opts table { title, footer, height, hang, heading }. Without a height it is as
---- high as its text. The heading goes above the border.
+--- high as its text. The heading goes above the border, for which there is more room then.
 local function open_float(lines, opts)
   local buf, frame_buf = scratch("sherpa_dialog"), scratch("sherpa_frame")
   if opts.hang then
@@ -99,17 +106,18 @@ local function open_float(lines, opts)
   local function layout(rows)
     local columns, screen = vim.o.columns, vim.o.lines - vim.o.cmdheight
     local x = columns >= 70 and 2 or 1
-    local head = opts.heading and screen >= rows + 9 and 1 or 0
-    local y = screen >= rows + 8 and 1 or 0
+    local inner = screen >= rows + 8 and 1 or 0
+    -- An odd number of rows, so that the heading has a middle one.
+    local y = opts.heading and screen >= rows + 12 and 3 or inner
     local width = math.max(1, math.min(76, columns - 4 * x - 4))
-    local height = math.max(1, math.min(rows, screen - 4 * y - 2))
-    local size = { width = width + 4 * x + 2, height = height + 4 * y + head + 2, x = x, y = y, head = head }
+    local height = math.max(1, math.min(rows, screen - 2 * (y + inner) - 2))
+    local size = { width = width + 4 * x + 2, height = height + 2 * (y + inner) + 2, x = x, y = y }
     local row = math.max(0, math.floor((screen - size.height) / 2))
     local col = math.max(0, math.floor((columns - size.width) / 2))
     local function at(w, h, r, c, z)
       return { relative = "editor", width = w, height = h, row = r, col = c, zindex = z }
     end
-    return size, at(size.width, size.height, row, col, 60), at(width, height, row + 2 * y + head + 1, col + 2 * x + 1, 61)
+    return size, at(size.width, size.height, row, col, 60), at(width, height, row + y + inner + 1, col + 2 * x + 1, 61)
   end
   local function place()
     local _, _, cfg = layout(opts.height or #lines)
