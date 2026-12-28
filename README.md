@@ -60,9 +60,10 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
 1. Open Neovim in a project (the working directory is the session root).
 2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter. The agent answers
    right away that it is working on a plan.
-3. The Sherpa sidebar opens on the right: the scrollable Comms panel on the top
-   half, and under it Status with the planned tasks and the commands that apply.
-   Your code keeps the left side and your cursor stays where it was.
+3. The Sherpa sidebar opens on the right: the scrollable Comms panel, and at the very
+   bottom Status with the planned tasks and the commands that apply. Your code keeps
+   the left side and your cursor stays where it was. Three moving dots under the last
+   message mean that the agent is working.
 4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
    number, or `c` to type your own answer.
 5. Review the plan, then `<leader>aa` to accept it (or `<leader>ar` to revise it).
@@ -75,7 +76,8 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
    - `<leader>ae` edit: change the proposal yourself, right in the file. Press
      `<leader>ae` again to finish and get a review, then accept as usual
    - `<leader>ad` discard, then `<leader>aa` to regenerate
-8. Repeat until the sidebar says `done`.
+8. Repeat until every task has its changes. The agent then does the Final Review by
+   itself, and the sidebar says `done` when it passes.
 9. `<leader>ax` ends the session. It asks first: Cancel, Exit and keep what you
    accepted, or Nuke the session and take the accepted changes back out. Either
    way the sidebar closes and you are back in your code.
@@ -130,15 +132,33 @@ The sidebar is two ordinary windows in a full height split on the right. From th
 top down:
 
 - **Comms**: the conversation between `You` and the `Agent`: goals, plans, questions,
-  answers, decisions, proposals and errors. Each step starts with a header and a thin
-  rule. It scrolls, and it gets the top half of the sidebar.
-- **Status**: the live state is in the title itself, for example
-  `Status  ● planning (22s)` while the agent works or
+  answers, decisions, proposals and errors. Each task starts with a header and a thin
+  rule. It scrolls, and it gets all the height that Status does not need.
+- **Status**: at the very bottom, as high as its content. The live state is in the
+  title itself, for example `Status  ● planning (22s)` while the agent works or
   `Status  ■ waiting for you: review the plan` when it is your turn. Under it is the
-  step you are on.
-- **Planned Tasks**: the numbered steps of the plan, with `✓` for done, `▶` for the
-  current one and `○` for the rest.
+  step you are on. All guidance on what to do next is here and not in Comms.
+- **Planned Tasks**: the whole scope as short numbered tasks, with `✓` for done, `▶`
+  for the current one and `○` for the rest.
 - **Sherpa Commands**: the keys that apply right now.
+
+While the agent works, dots move under the last message:
+
+```
+─ Comms ────────────────────────────────────────────────
+ You
+   Goal: Move the migration banner found in Insights
+   below the view heading
+
+ Agent
+   Got it. Planning how to move the migration banner.
+
+   · • ·
+```
+
+They are not part of the log: nothing is added to it, and they go away when the turn
+ends, fails or is cancelled, and when the session ends. If you scrolled back, your view
+does not move for them.
 
 While a proposed plan waits for you, the list starts with task 0:
 
@@ -146,32 +166,54 @@ While a proposed plan waits for you, the list starts with task 0:
 ─ Status  ■ waiting for you: review the plan ───────────
 
   Planned Tasks
-  ○ 0. Proposed plan, waiting for user acceptance
-  ○ 1. Create the greet module
-  ○ 2. Add a farewell function
+  ○ 0. Plan, waiting for your approval
+  ○ 1. Move migration banner
+  ○ 2. Update tests
+  ○ 3. Final Review
 
   Sherpa Commands
   <leader>aa accept plan  <leader>ar revise
   <leader>aq ask  <leader>ax exit
 ```
 
+Every action and every turn ends with one short Agent message that says what came of
+it, and whether that is only proposed or already in your file:
+
+```
+ Agent
+   Proposed, not applied yet: Drop the old banner slot
+   (src/insights/Insights.tsx:4)
+   The banner no longer renders above the heading.
+
+ Agent
+   Applied and saved: Drop the old banner slot
+   (src/insights/Insights.tsx)
+
+ Agent
+   Final Review passed: The banner sits below the
+   heading on every insights page.
+   Not verified: the test suite; the page in a browser.
+   3 changes applied in 2 files.
+```
+
 Comms is dialogue only. File reads, searches, commands and other tool calls are left
 out for every provider, by the type of the event and not by its text. So is a message
 that only announces them ("Let me check the tests."). Everything else the agent says
-is shown in full, also when it names files or code. What the agent is busy with, and
+is shown in full, also when it names files or code, but not twice in one turn. What the agent is busy with, and
 for how long, is in the Status title.
 
 Code the agent puts in backticks is drawn as code: `` `lua/banner.lua` `` in the accent
 color of your theme on a faint fill, and fenced blocks on a fill of their own with
-their indentation kept. The backticks themselves are hidden. Backticks without a
+their indentation kept. Only the code text is filled, also when it wraps: no
+indentation, empty lines or blank ends of rows. The backticks themselves are hidden. Backticks without a
 partner and escaped ones stay as they are, and so does everything you type. The agent
 still gets the raw text in later turns. Define `SherpaCode` or `SherpaCodeBlock` to
 choose the look yourself.
 
-A new goal is acknowledged at once, for example "Got it. Working on a plan for the
-migration banner move." Sherpa writes that line itself from the wording of the goal,
+A new goal is acknowledged at once, for example "Got it. Planning how to move the
+migration banner." Sherpa writes that line itself from the wording of the goal,
 without an agent call, and says only "Got it. Working on a plan." when the goal has no
-short name. The agent always gets the goal exactly as you typed it.
+short form that is sure to read well. The agent always gets the goal exactly as you typed it.
 
 Task 0 goes away as soon as you accept the plan or ask for a revision of it. Comms
 has the plan summary as a message and does not repeat the tasks.
@@ -187,7 +229,8 @@ global options and your code windows are not touched.
 
 Focus and scrolling work the way windows always do: `<C-w>l`, your own window
 mappings, the mouse, or `:Sherpa activity`. Inside the log, scroll with any normal
-motion; long replies wrap. `q`, or `:Sherpa activity` again, takes you back to
+motion. Long replies wrap at words and, for long paths, after a slash. A wrapped line is
+still one line of text, so yanking or searching a path works. `q`, or `:Sherpa activity` again, takes you back to
 where you came from. `<CR>` on the line that says where a change is waiting opens that
 file on the code side.
 
@@ -197,23 +240,36 @@ and the title shows `new below (G)`; go to the end to follow again.
 
 Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The text adapts
 to the width, and the width is remembered when you hide and show the sidebar. The
-heights follow the terminal: the log keeps half, and your place in the log and the
-focused window stay as they were. When the lower half runs out of rows it first
-lists only the tasks around the current one, then drops the blank rows and the
-details, so the state, the current task and the commands stay visible. A plan that
-waits for your acceptance is always listed whole: a long one takes up to two thirds
-of the sidebar, and if that is not enough it goes below the commands and scrolls.
+heights follow the content and the terminal, and your place in the log and the
+focused window stay as they were. Status takes at most half of the sidebar. When that
+is not enough it first lists only the tasks around the current one, then drops the
+blank rows and the details, so the state, the current task and the commands stay
+visible. A plan that waits for your approval is always listed whole: a long one takes
+up to two thirds of the sidebar, and if that is not enough it goes below the commands
+and scrolls.
 `panel = { position = "bottom" }` brings back the older layout under the code.
 
 ## How a session works
 
-- **Plan first.** The agent reads the code and returns a short plan. No change is
-  generated until you accept the plan.
+- **Plan first.** The agent reads the code and returns a short plan that shows the full
+  scope. No change is generated until you accept the plan.
+- **Grouped tasks.** There is one task per distinct area, such as "Move migration
+  banner", and not one per file, edit or assertion. All test work is one "Update tests"
+  task. Work that the code already has is not planned again. The agent is told to group
+  this way, and Sherpa itself merges separate test tasks and repeated ones.
+- **Final Review.** Sherpa ends every plan and every replan with exactly one Final
+  Review. It starts when all tasks have their changes, also when none were needed. The
+  agent gets the goal, the plan, your decisions and the diff of every applied change, and
+  reads the files again. The outcome also says what was not verified, because the agent
+  cannot run your tests or your app. Only a review that passes makes the session `done`.
+  If it finds issues the session pauses: `<leader>aa` gets a proposal that fixes them,
+  which you review like any other change, and then the review runs again.
 - **Decision pauses.** Before a meaningful engineering choice (API shape, data
   model, dependency, behavior outside the goal) the agent returns a question with
   options instead of choosing. Your answer is recorded and sent with every later
   turn.
-- **One change at a time.** A change is one file and one logical edit. There is no
+- **One change at a time.** A change is one file and one logical edit, with its own
+  approval. A task may take several of them. There is no
   granularity setting and nothing is generated ahead of time: the next change is
   only requested after you act on the current one.
 - **Explicit pause before applying.** The inline diff is drawn with extmarks. The
@@ -358,7 +414,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 96 tests, isolated Neovim, no network, no agent
+make test                       # 114 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
 make smoke-codex                # real codex CLI on a temporary fixture (uses tokens)
@@ -390,6 +446,11 @@ The test run ignores your Neovim config and uses temporary XDG directories.
   already draws differently for the current window.
 - Which agent messages only announce a tool call is judged by their English wording. If
   in doubt the message is shown.
+- Comms is wrapped for the sidebar window. In a second window that shows it at another
+  width, long lines can have gaps in them.
+- That tasks are grouped by area is up to the agent. Sherpa only merges test tasks and
+  tasks with the same name, by their English titles.
+- The Final Review reads the code. It does not run anything, so run your tests yourself.
 - Backticks are the only markup drawn in Comms, and fenced code has no syntax colors.
   Yanking from Comms copies the text without the backticks.
 - The `EDIT` badge covers the end of the first visible line of the window.

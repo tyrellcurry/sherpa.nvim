@@ -82,25 +82,40 @@ SIDEBAR                                                      *sherpa-sidebar*
 
 A full height split on the right made of two ordinary windows. From the top:
 
-    Comms               the scrollable conversation, half the height
-    Status              the live state in the title, for example
+    Comms               the scrollable conversation, all the height that is left
+    Status              at the very bottom, as high as its content: the live
+                        state in the title, for example
                         "Status  ● planning (22s)", and the step you are on
-    Planned Tasks       the numbered steps of the plan
-    Sherpa Commands   the keys that apply right now
+    Planned Tasks       the whole scope as short numbered tasks
+    Sherpa Commands     the keys that apply right now
 
 While a proposed plan waits for you, the tasks start with
-"○ 0. Proposed plan, waiting for user acceptance". It goes away when you accept
-the plan or ask for a revision. Comms has the summary, not the tasks.
+"○ 0. Plan, waiting for your approval". It goes away when you accept the plan or
+ask for a revision. Comms has the summary, not the tasks.
+
+                                                        *sherpa-sidebar-tasks*
+There is one task per distinct area and one "Update tests" task for all test
+work. A task may take several changes, each with its own approval. The last task
+is always "Final Review": the agent checks the diff of everything that was
+applied, and the files, against the goal. The session is done when it passes.
+The outcome says what was not verified, because the agent runs nothing. If the
+review finds issues the session pauses, and |:Sherpa| accept asks for a fix.
 
                                                         *sherpa-sidebar-comms*
 Comms is dialogue only: what you and the agent say, decisions, proposals and
 errors. Tool calls such as file reads, searches and commands are left out by
 event type for every provider, and so are messages that only announce them. The
 Status title says what the agent is busy with. A new goal is acknowledged at
-once by Sherpa itself, without an agent call.
+once by Sherpa itself, without an agent call. Every action and turn ends with one
+short message, which says "not applied yet" or "Applied". What to do next is in
+Status only.
+
+Three moving dots under the last message mean that the agent works. They are
+never part of the log and go away when the turn or the session ends.
 
 Text the agent puts in backticks is drawn as code, and fenced blocks as code
 blocks, without the backticks. Unmatched and escaped backticks stay visible.
+Only the code text is filled. A line that wraps is still one line to yank.
 
                                                        *sherpa-sidebar-border*
 The section with the cursor has a heavy border in an accent color of your
@@ -118,10 +133,10 @@ Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 The log follows new output while its cursor is on the last line. When you have
 scrolled back, new output does not move your view and the title shows that
 there is more below. Resize the sidebar like any window; the width is kept.
-The heights follow the terminal and keep your place in the log. On a short
-terminal the lower half lists only the tasks around the current one and drops
-its blank rows. A plan that waits for acceptance is always listed whole and
-scrolls when it is longer than the window.
+The heights follow the content and the terminal and keep your place in the log.
+Status takes at most half. When it needs more it lists only the tasks around the
+current one and drops its blank rows. A plan that waits for approval is always
+listed whole, in up to two thirds, and scrolls when it is longer than that.
 
 ==============================================================================
 EDIT MODE                                                       *sherpa-edit*
