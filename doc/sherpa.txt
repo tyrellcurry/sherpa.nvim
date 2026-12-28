@@ -214,8 +214,10 @@ A full height split on the right made of three ordinary windows. From the top:
                         "<leader>sa accept the plan | <leader>sq exit"
                         "<leader>ss Focus chat" is there unless the cursor is
                         in the Message box, and "<leader>sc Cancel agent"
-                        only while the agent works. When there is no
-                        room for them, the pipes have no blanks around
+                        only while the agent works. A narrow sidebar has
+                        what the keys share once, and the rest of each key:
+                        "<leader>s: a accept the plan"
+                        "s Focus chat | q exit"
       Status            the live state, always at the bottom, in a rule
                         like the titles: "─ Status  ● planning (22s) ───"
 
@@ -297,8 +299,8 @@ Overview, the rows of its text for the Message box, and the rest for Chat.
 Your place in the log is kept. When the Overview is too short for its content
 it lists only the tasks around the current one and drops its blank rows. A
 plan that waits for approval is always listed whole: it scrolls, with the
-commands and Status pinned below it. In a narrow sidebar the end of a command
-can be cut.
+commands and Status pinned below it. In a narrow sidebar the end of what
+<leader>sa does can be cut.
 
 ==============================================================================
 THE CHANGE UNDER REVIEW                       *sherpa-change* *sherpa-edit*
