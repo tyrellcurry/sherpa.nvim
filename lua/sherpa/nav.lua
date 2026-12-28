@@ -3,6 +3,7 @@
 local M = {}
 
 M.stack = {}
+M.last_win = nil -- the code window that was left last, kept by the sidebar
 
 function M.reset()
   M.stack = {}
@@ -23,6 +24,29 @@ function M.is_code_win(win)
   return not M.is_sherpa_buf(vim.api.nvim_win_get_buf(win))
 end
 
+--- True for a window with a file, or with a new one. Not a dashboard, a terminal or a list.
+local function has_file(win)
+  return M.is_code_win(win) and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
+end
+
+--- The window the user works in, also while the cursor is in the sidebar or in a dialog.
+--- @return integer|nil win
+local function work_win()
+  local wins = vim.api.nvim_tabpage_list_wins(0)
+  local first = { vim.api.nvim_get_current_win() }
+  if M.last_win and vim.tbl_contains(wins, M.last_win) then
+    first[2] = M.last_win
+  end
+  first[#first + 1] = vim.fn.win_getid(vim.fn.winnr("#"))
+  for _, list in ipairs({ first, wins }) do
+    for _, w in ipairs(list) do
+      if M.is_code_win(w) then
+        return w
+      end
+    end
+  end
+end
+
 --- Pick the window used to show code: never a float, the panel or a Sherpa scratch window.
 function M.editor_win(prefer_buf)
   local wins = vim.api.nvim_tabpage_list_wins(0)
@@ -37,25 +61,13 @@ function M.editor_win(prefer_buf)
       end
     end
   end
-  local cur = vim.api.nvim_get_current_win()
-  if M.is_code_win(cur) then
-    return cur
+  local win = work_win()
+  if win and not has_file(win) then
+    -- Leave a terminal or a list alone when there is a window with a file.
+    win = vim.iter(wins):find(has_file) or win
   end
-  local prev = vim.fn.win_getid(vim.fn.winnr("#"))
-  if prev ~= 0 and M.is_code_win(prev) then
-    return prev
-  end
-  local any
-  for _, w in ipairs(wins) do
-    if M.is_code_win(w) then
-      if vim.bo[vim.api.nvim_win_get_buf(w)].buftype == "" then
-        return w
-      end
-      any = any or w
-    end
-  end
-  if any then
-    return any
+  if win then
+    return win
   end
   -- Only Sherpa is left in this tab: bring back the file that was used last.
   local files = vim.tbl_filter(function(b)
@@ -71,21 +83,26 @@ function M.editor_win(prefer_buf)
   return vim.api.nvim_open_win(buf, false, { split = "above", win = -1 })
 end
 
---- Where the user is right now, to detect whether they moved while the agent worked.
+--- Where the user is in their code right now, to detect whether they moved while the agent
+--- worked. The sidebar does not count: reading Comms is not going somewhere else, and its
+--- cursor also moves by itself, with every new message.
 function M.snapshot()
-  local win = vim.api.nvim_get_current_win()
-  return { win = win, buf = vim.api.nvim_win_get_buf(win), cursor = vim.api.nvim_win_get_cursor(win) }
+  local win = work_win()
+  return win and { win = win, buf = vim.api.nvim_win_get_buf(win), cursor = vim.api.nvim_win_get_cursor(win) } or {}
 end
 
 function M.moved_since(origin)
-  if not origin then
-    return false
+  return origin ~= nil and not vim.deep_equal(origin, M.snapshot())
+end
+
+--- True when there is nothing in a window to be taken away from: a dashboard, or an empty
+--- buffer without a name.
+local function is_blank(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  if vim.bo[buf].buftype ~= "" then
+    return vim.bo[buf].buftype == "nofile"
   end
-  local now = M.snapshot()
-  return now.win ~= origin.win
-    or now.buf ~= origin.buf
-    or now.cursor[1] ~= origin.cursor[1]
-    or now.cursor[2] ~= origin.cursor[2]
+  return vim.api.nvim_buf_get_name(buf) == "" and not vim.bo[buf].modified
 end
 
 local function push(win)
@@ -117,17 +134,17 @@ function M.show(buf, line, focus)
   return win
 end
 
---- Go to one of `edits` in buf, counted from the cursor there and around the ends.
---- @param by integer how many edits to go down, or up when it is negative
---- @return integer index of the edit
-function M.jump(buf, edits, by)
+--- Go to one of `chunks` in buf, counted from the cursor there and around the ends.
+--- @param by integer how many chunks to go down, or up when it is negative
+--- @return integer index of the chunk
+function M.jump(buf, chunks, by)
   local win = M.editor_win(buf)
   local from = vim.api.nvim_win_get_buf(win) == buf and vim.api.nvim_win_get_cursor(win)[1] or 0
   if from == 0 and by < 0 then
     from = math.huge
   end
-  local at = by > 0 and 0 or #edits + 1
-  for i, e in ipairs(edits) do
+  local at = by > 0 and 0 or #chunks + 1
+  for i, e in ipairs(chunks) do
     if by > 0 and e.line <= from then
       at = i
     elseif by < 0 and e.line >= from then
@@ -135,24 +152,28 @@ function M.jump(buf, edits, by)
       break
     end
   end
-  at = (at + by - 1) % #edits + 1
-  local edit = edits[at]
-  win = M.show(buf, edit.line, true)
-  -- All of the edit is in view if it fits, with the lines that are only drawn.
+  at = (at + by - 1) % #chunks + 1
+  local chunk = chunks[at]
+  win = M.show(buf, chunk.line, true)
+  -- All of the chunk is in view if it fits, with the lines that are only drawn.
   local height = vim.api.nvim_win_get_height(win)
   vim.cmd("normal! zv")
-  if vim.fn.winline() + edit.rows - 1 > height or vim.fn.winline() <= edit.above then
-    vim.cmd("normal! " .. (edit.rows < height / 2 and "zz" or "zt"))
+  if vim.fn.winline() + chunk.rows - 1 > height or vim.fn.winline() <= chunk.above then
+    vim.cmd("normal! " .. (chunk.rows < height / 2 and "zz" or "zt"))
   end
-  if edit.above > 0 then
-    vim.fn.winrestview({ topline = 1, topfill = math.min(edit.above, height - 1) })
+  if chunk.above > 0 then
+    vim.fn.winrestview({ topline = 1, topfill = math.min(chunk.above, height - 1) })
   end
   return at
 end
 
 --- Automatic follow for a fresh proposal. Returns false when it declined to move anything.
+--- The focus stays where it is, so from the sidebar only the code window changes.
 function M.follow(enabled, origin, buf, line)
-  if not enabled or M.moved_since(origin) or vim.api.nvim_get_mode().mode ~= "n" then
+  local win = work_win()
+  if not enabled or (win and not is_blank(win) and M.moved_since(origin)) then
+    return false
+  elseif win == vim.api.nvim_get_current_win() and vim.api.nvim_get_mode().mode ~= "n" then
     return false
   end
   M.show(buf, line, false)

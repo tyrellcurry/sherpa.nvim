@@ -32,7 +32,8 @@ local function footer_pieces(keys, room)
 end
 
 --- Draw the border of a dialog into `buf`.
---- @param size table { width, height } of the window, and { x, y }: the room outside the border
+--- @param size table { width, height } of the window, { x, y }: the room outside the border,
+--- and head: the rows for a heading above it
 local function draw_frame(buf, size, opts)
   local line = size.width - 2 * size.x - 2 -- between the corners
   local lines, marks = {}, {}
@@ -49,13 +50,16 @@ local function draw_frame(buf, size, opts)
   for _ = 1, size.y do
     lines[#lines + 1] = ""
   end
+  if size.head > 0 then
+    row({ { "   " }, { opts.heading, "SherpaFloatTitle" } }) -- over the title
+  end
   local title, cut = opts.title, opts.title
   while vim.api.nvim_strwidth(title) > line - 4 and cut ~= "" do
     cut = vim.fn.strcharpart(cut, 0, vim.fn.strcharlen(cut) - 1)
     title = cut .. "…"
   end
   row({ { "╭─", B }, { " " .. title .. " ", "SherpaFloatTitle" }, { string.rep("─", line - 3 - vim.api.nvim_strwidth(title)) .. "╮", B } })
-  for _ = 1, size.height - 2 * size.y - 2 do
+  for _ = 1, size.height - 2 * size.y - size.head - 2 do
     row({ { "│", B }, { string.rep(" ", line) }, { "│", B } })
   end
   local pieces, used = footer_pieces(opts.footer, line - 2)
@@ -81,7 +85,8 @@ local function scratch(name)
   return buf
 end
 
---- @param opts table { title, footer, height, hang }. Without a height it is as high as its text.
+--- @param opts table { title, footer, height, hang, heading }. Without a height it is as
+--- high as its text. The heading goes above the border.
 local function open_float(lines, opts)
   local buf, frame_buf = scratch("sherpa_dialog"), scratch("sherpa_frame")
   if opts.hang then
@@ -94,16 +99,17 @@ local function open_float(lines, opts)
   local function layout(rows)
     local columns, screen = vim.o.columns, vim.o.lines - vim.o.cmdheight
     local x = columns >= 70 and 2 or 1
+    local head = opts.heading and screen >= rows + 9 and 1 or 0
     local y = screen >= rows + 8 and 1 or 0
     local width = math.max(1, math.min(76, columns - 4 * x - 4))
     local height = math.max(1, math.min(rows, screen - 4 * y - 2))
-    local size = { width = width + 4 * x + 2, height = height + 4 * y + 2, x = x, y = y }
+    local size = { width = width + 4 * x + 2, height = height + 4 * y + head + 2, x = x, y = y, head = head }
     local row = math.max(0, math.floor((screen - size.height) / 2))
     local col = math.max(0, math.floor((columns - size.width) / 2))
     local function at(w, h, r, c, z)
       return { relative = "editor", width = w, height = h, row = r, col = c, zindex = z }
     end
-    return size, at(size.width, size.height, row, col, 60), at(width, height, row + 2 * y + 1, col + 2 * x + 1, 61)
+    return size, at(size.width, size.height, row, col, 60), at(width, height, row + 2 * y + head + 1, col + 2 * x + 1, 61)
   end
   local function place()
     local _, _, cfg = layout(opts.height or #lines)
@@ -185,6 +191,7 @@ end
 function M.text(opts, on_submit)
   local buf, win = open_float({ "" }, {
     title = opts.title,
+    heading = opts.heading,
     height = 4,
     footer = { { "<CR>", "send" }, { "<C-j>", "newline" }, { "<Esc>", "cancel" } },
   })
@@ -352,7 +359,7 @@ function M.exit(info, on_choice)
     ids[#ids + 1] = id
   end
   option("cancel", " Cancel        Keep the session running.")
-  option("keep", " Save & Exit   End the session. Accepted changes stay and are saved.")
+  option("keep", " Save & Exit   End the session. Accepted changes are saved.")
   option("nuke", " Nuke          End the session. All changes it made are discarded.")
   vim.list_extend(lines, {
     "",

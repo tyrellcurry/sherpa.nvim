@@ -3,6 +3,7 @@ local config = require("sherpa.config")
 local M = {}
 
 M.session = nil
+M.version = "1.x.x" -- a placeholder while this is a prototype
 
 local function notify(msg, level)
   vim.notify("Agent: " .. msg, level or vim.log.levels.WARN)
@@ -23,11 +24,12 @@ local function need_session()
   return s
 end
 
-local function prompt(title, text, fn, allow_empty)
-  if text and (text ~= "" or allow_empty) then
+local function prompt(title, text, fn, opts)
+  opts = opts or {}
+  if text and (text ~= "" or opts.allow_empty) then
     return fn(text)
   end
-  require("sherpa.input").text({ title = title, allow_empty = allow_empty }, fn)
+  require("sherpa.input").text(vim.tbl_extend("error", { title = title }, opts), fn)
 end
 
 local function rgb(n)
@@ -108,8 +110,8 @@ M.default_keys = {
   { "q", "n", "ask", "ask about this line, or ask for a revision" },
   { "q", "x", "ask", "ask about the selection, or ask for a revision" },
   { "e", "n", "edit", "edit the proposal in place, again to finish" },
-  { "n", "n", "next_edit", "next edit of the change" },
-  { "p", "n", "prev_edit", "previous edit of the change" },
+  { "n", "n", "next_chunk", "next chunk of the change" },
+  { "p", "n", "prev_chunk", "previous chunk of the change" },
   { "d", "n", "discard", "discard the proposal" },
   { "c", "n", "cancel", "cancel the running agent" },
   { "x", "n", "exit", "exit the session" },
@@ -155,7 +157,7 @@ function M.start(goal)
     M.setup_highlights()
     M.session = require("sherpa.session").new(text)
     M.session:start()
-  end)
+  end, { heading = "Sherpa V" .. M.version })
 end
 
 --- The one key that moves a session forward: accept what is under review,
@@ -279,7 +281,7 @@ function M.replan(reason)
   end
   prompt("Agent: why replan? (may be empty)", reason, function(text)
     s:replan(text)
-  end, true)
+  end, { allow_empty = true })
 end
 
 function M.next()
@@ -329,7 +331,7 @@ function M.goto_change()
   require("sherpa.nav").show(p.bufnr, require("sherpa.proposal").first_line(p), true)
 end
 
---- Go to another edit of the change under review, also while it is edited in place.
+--- Go to another chunk of the change under review, also while it is edited in place.
 --- @param by integer 1 is the next one, -1 the one before
 function M.jump(by)
   local s = need_session()
@@ -338,16 +340,16 @@ function M.jump(by)
   end
   local p = s.proposal
   if not p then
-    return notify("there is no change under review with edits to go to")
+    return notify("there is no change under review to go through")
   elseif p.stale then
     return notify("the change is stale. Undo your edits in " .. p.rel .. " or use :Sherpa next to regenerate it")
   end
-  local edits = require("sherpa.proposal").edits(p, s.editing and vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false))
-  if #edits == 0 then
+  local chunks = require("sherpa.proposal").chunks(p, s.editing and vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false))
+  if #chunks == 0 then
     return notify("nothing differs from the file any more")
   end
-  local at = require("sherpa.nav").jump(p.bufnr, edits, by)
-  vim.api.nvim_echo({ { string.format("Agent: edit %d of %d in %s", at, #edits, p.rel) } }, false, {})
+  local at = require("sherpa.nav").jump(p.bufnr, chunks, by)
+  vim.api.nvim_echo({ { string.format("Agent: chunk %d of %d in %s", at, #chunks, p.rel) } }, false, {})
 end
 
 function M.back()
@@ -424,10 +426,10 @@ M.subcommands = {
   cancel = M.cancel,
   stop = M.stop,
   ["goto"] = M.goto_change,
-  next_edit = function()
+  next_chunk = function()
     M.jump(vim.v.count1)
   end,
-  prev_edit = function()
+  prev_chunk = function()
     M.jump(-vim.v.count1)
   end,
   back = M.back,

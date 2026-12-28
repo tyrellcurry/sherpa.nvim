@@ -333,7 +333,7 @@ function M.open()
     callback = function()
       local win = vim.api.nvim_get_current_win()
       if nav.is_code_win(win) then
-        M.prev_win = win
+        nav.last_win = win
       end
     end,
   })
@@ -428,8 +428,8 @@ end
 
 --- The window to go back to from the sidebar.
 local function code_win()
-  if valid_win(M.prev_win) and nav.is_code_win(M.prev_win) then
-    return M.prev_win
+  if valid_win(nav.last_win) and nav.is_code_win(nav.last_win) then
+    return nav.last_win
   end
   return nav.editor_win()
 end
@@ -477,7 +477,7 @@ function M.shutdown()
     vim.cmd.stopinsert() -- a prompt was open
   end
   close_wins(wins)
-  M.prev_win = nil
+  nav.last_win = nil
 end
 
 function M.toggle()
@@ -813,7 +813,7 @@ local function hints(s)
   local out = {}
   local function jumps()
     if s.proposal and not s.proposal.stale and #proposal.hunks(s.proposal) > 1 then
-      out[#out + 1] = pre and k("n/p", "", "next/previous edit") or ":Sherpa next_edit, prev_edit"
+      out[#out + 1] = pre and k("n/p", "", "next/previous chunk") or ":Sherpa next_chunk, prev_chunk"
     end
   end
   if s.editing then
@@ -1012,7 +1012,7 @@ local function command_lines(s, width)
   if #hs == 0 then
     return {}
   end
-  local out = { { " Sherpa Commands", "SherpaTitle" } }
+  local out = { { " Commands", "SherpaTitle" } }
   for _, h in ipairs(hs) do
     -- In the first row that has room for it, so that they take as few rows as they can.
     local at

@@ -110,10 +110,10 @@ function M.hunks(p)
   return util.diff(util.to_text(p.base_lines), util.to_text(p.new_lines), { result_type = "indices" }) or {}
 end
 
---- The edits as places in a buffer that holds `lines`, from the top: the line to be on, the
---- rows from there that belong to the edit, and how many of them are drawn above that line.
+--- The changed chunks as places in a buffer that holds `lines`, from the top: the line to be on, the
+--- rows from there that belong to the chunk, and how many of them are drawn above that line.
 --- @param lines table|nil the text while it is edited. Without it, the file with the preview.
-function M.edits(p, lines)
+function M.chunks(p, lines)
   local out = {}
   if lines then
     for _, h in ipairs(util.diff(util.to_text(p.base_lines), util.to_text(lines), { result_type = "indices" }) or {}) do
