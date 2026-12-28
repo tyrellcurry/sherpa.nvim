@@ -206,6 +206,21 @@ local function write(buf)
   end)
 end
 
+--- Remove the buffer of a file that is gone, or Neovim reports the file as lost. Windows
+--- that show it go back to what they had before.
+local function drop_buffer(buf)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    vim.api.nvim_win_call(win, function()
+      local before = vim.fn.bufnr("#")
+      if before < 1 or before == buf or not vim.bo[before].buflisted then
+        before = vim.api.nvim_create_buf(true, false)
+      end
+      vim.api.nvim_win_set_buf(win, before)
+    end)
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
 --- Apply a preflighted rollback. Returns a list of problems (normally empty).
 function M.apply(actions)
   local problems = {}
@@ -221,9 +236,7 @@ function M.apply(actions)
         if vim.uv.fs_stat(rec.file) then
           assert(vim.fn.delete(rec.file) == 0, "could not delete the file")
         end
-        if #vim.fn.win_findbuf(buf) == 0 then
-          pcall(vim.api.nvim_buf_delete, buf, { force = true })
-        end
+        drop_buffer(buf)
         for _, dir in ipairs(rec.new_dirs) do
           vim.uv.fs_rmdir(dir) -- only succeeds when empty
         end

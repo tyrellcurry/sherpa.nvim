@@ -83,7 +83,7 @@ end
 
 function S:warn(msg)
   self:log("warn", msg)
-  vim.notify("Agent: " .. msg, vim.log.levels.WARN)
+  util.notify("Agent: " .. msg, vim.log.levels.WARN)
   return false
 end
 
@@ -214,7 +214,7 @@ function S:on_failure(kind, err)
   if RESUMABLE[kind] then
     self.state = "held"
   end
-  vim.notify("Agent: " .. err, vim.log.levels.ERROR)
+  util.notify("Agent: " .. err, vim.log.levels.ERROR)
 end
 
 function S:on_response(kind, obj, extra, b)
@@ -340,7 +340,7 @@ function S:set_change(kind, obj, extra, b)
   local text = string.format("%s, not applied yet: %s (`%s:%d`)", kind == "revise" and "Revised proposal" or "Proposed", p.title, p.rel, line)
   self:log("agent", text .. (why ~= "" and why ~= p.title and ("\n" .. why) or ""), { file = p.file, line = line })
   if not nav.follow(self.follow, b.origin, p.bufnr, line) then
-    vim.notify(string.format("Agent: change ready in %s:%d (:Sherpa goto)", p.rel, line), vim.log.levels.INFO)
+    util.notify(string.format("Agent: change ready in %s:%d (:Sherpa goto)", p.rel, line), vim.log.levels.INFO)
   end
 end
 
@@ -719,10 +719,7 @@ function S:exit(mode)
     if #conflicts > 0 then
       self:log("error", "Nuke refused. Nothing was changed and the session is still running.\n" .. table.concat(conflicts, "\n"))
       self.notice = "Nuke refused: resolve by hand, or exit"
-      vim.notify(
-        "Agent: nuke refused, nothing was changed.\n" .. table.concat(conflicts, "\n"),
-        vim.log.levels.ERROR
-      )
+      util.notify("Agent: nuke refused, nothing was changed.\n" .. table.concat(conflicts, "\n"), vim.log.levels.ERROR)
       self:refresh()
       return false
     end
@@ -740,7 +737,7 @@ function S:exit(mode)
     local summary = string.format("Session nuked: %d accepted change(s) in %d file(s) were taken back out.", steps, files)
     self:log("agent", summary)
     self:close()
-    vim.notify("Agent: " .. summary, vim.log.levels.INFO)
+    vim.notify(string.format("Agent: nuked, %d accepted change(s) in %d file(s) taken back out", steps, files), vim.log.levels.INFO)
     return true
   end
 
@@ -750,7 +747,10 @@ function S:exit(mode)
   self.pending_decision = nil
   self.state = "stopped"
   if #left > 0 then
-    self:warn("Not written, because these buffers also hold unsaved edits of yours: " .. table.concat(left, ", "))
+    -- Not cut: the sidebar is about to close.
+    local msg = "Not written, because these buffers also hold unsaved edits of yours: " .. table.concat(left, ", ")
+    self:log("warn", msg)
+    vim.notify("Agent: " .. msg, vim.log.levels.WARN)
   end
   local steps = rollback.counts(self)
   local summary = string.format("Session ended. %d accepted change(s) were kept.", steps)

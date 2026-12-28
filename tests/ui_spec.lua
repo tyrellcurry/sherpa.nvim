@@ -405,3 +405,28 @@ T.test("demo: the built-in fake script runs a whole session", function()
   T.ok(text:find("-- Revised as requested: add a header", 1, true))
   T.ok(text:find('"Goodbye, " .. name .. "!"', 1, true), "the decision shaped the code")
 end)
+
+T.test("notify: what does not fit on the command line of a stock Neovim is cut, for a plugin it is not", function()
+  local util = require("sherpa.util")
+  vim.o.columns = 80
+  local room = vim.v.echospace
+  T.ok(room < 80)
+  T.eq("short", util.fit("short"))
+  T.eq(("x"):rep(room), util.fit(("x"):rep(room)))
+  T.eq(("x"):rep(room - 1) .. "…", util.fit(("x"):rep(room + 1)))
+  T.eq("first…", util.fit("first\nsecond"))
+  T.ok(vim.fn.strdisplaywidth(util.fit(("名"):rep(80))) <= room, "by cells and not by characters")
+
+  local long = "Agent: change ready in " .. ("deep/"):rep(20) .. "calc.lua"
+  util.notify(long)
+  T.eq(long, T.notes[#T.notes].msg, "somebody else shows it")
+  local before, echo, said = vim.notify, vim.api.nvim_echo, nil
+  vim.notify = T.stock_notify
+  vim.api.nvim_echo = function(chunks)
+    said = chunks[1][1]
+  end
+  local ok, err = pcall(util.notify, long, vim.log.levels.INFO)
+  vim.notify, vim.api.nvim_echo = before, echo
+  T.ok(ok, err)
+  T.eq(util.fit(long), said, "Neovim itself shows it")
+end)

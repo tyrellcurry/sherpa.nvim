@@ -43,6 +43,28 @@ function M.realpath(path)
   return vim.fs.normalize(vim.uv.fs_realpath(path) or path)
 end
 
+--- The part of a message that fits on the command line. Neovim stops at a hit-enter prompt
+--- for a longer one.
+function M.fit(msg)
+  local room = math.max(1, (vim.o.cmdheight - 1) * vim.o.columns + vim.v.echospace)
+  local line = msg:match("[^\n]*")
+  local out = line == msg and line or line .. "…"
+  while vim.fn.strdisplaywidth(out) > room and line ~= "" do
+    line = vim.fn.strcharpart(line, 0, vim.fn.strcharlen(line) - 1)
+    out = line .. "…"
+  end
+  return out
+end
+
+--- Tell the user something that Comms has in full. Without a notification plugin it goes to
+--- the command line, so it is cut to fit there.
+function M.notify(msg, level)
+  if debug.getinfo(vim.notify, "S").source:find("vim/_", 1, true) then
+    msg = M.fit(msg)
+  end
+  vim.notify(msg, level)
+end
+
 --- Path relative to root when inside it, otherwise unchanged.
 function M.rel(root, path)
   if path:sub(1, #root + 1) == root .. "/" then

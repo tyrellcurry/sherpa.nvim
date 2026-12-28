@@ -98,10 +98,14 @@ function M.setup_highlights()
       italic = d.italic,
     })
   end
-  set("SherpaEditSign", { fg = orange, bold = true })
-  set("SherpaUserEdit", { bg = blend(orange, 0.16) })
-  set("SherpaEditBadge", { fg = dark, bg = orange, bold = true })
-  set("SherpaEditHint", { fg = orange, bg = blend(orange, 0.16) })
+  -- The cterm colors are for terminals without 'termguicolors', which stock Neovim leaves off
+  -- when it cannot tell that the terminal has them.
+  local light = vim.o.background == "light"
+  local cterm, faint = light and 130 or 208, light and 223 or 58
+  set("SherpaEditSign", { fg = orange, bold = true, ctermfg = cterm })
+  set("SherpaUserEdit", { bg = blend(orange, 0.16), ctermbg = faint })
+  set("SherpaEditBadge", { fg = dark, bg = orange, bold = true, ctermfg = light and 231 or 234, ctermbg = cterm })
+  set("SherpaEditHint", { fg = orange, bg = blend(orange, 0.16), ctermfg = cterm, ctermbg = faint })
 end
 
 M.default_keys = {
@@ -342,14 +346,14 @@ function M.jump(by)
   if not p then
     return notify("there is no change under review to go through")
   elseif p.stale then
-    return notify("the change is stale. Undo your edits in " .. p.rel .. " or use :Sherpa next to regenerate it")
+    return notify("the change is stale: undo your edits or use :Sherpa next")
   end
   local chunks = require("sherpa.proposal").chunks(p, s.editing and vim.api.nvim_buf_get_lines(p.bufnr, 0, -1, false))
   if #chunks == 0 then
     return notify("nothing differs from the file any more")
   end
   local at = require("sherpa.nav").jump(p.bufnr, chunks, by)
-  vim.api.nvim_echo({ { string.format("Agent: chunk %d of %d in %s", at, #chunks, p.rel) } }, false, {})
+  vim.api.nvim_echo({ { require("sherpa.util").fit(string.format("Agent: chunk %d of %d in %s", at, #chunks, p.rel)) } }, false, {})
 end
 
 function M.back()
@@ -386,9 +390,9 @@ function M.status()
   end
   notify(
     string.format(
-      "state=%s busy=%s provider=%s accepted=%d decisions=%d",
+      "state=%s%s provider=%s accepted=%d decisions=%d",
       s.state,
-      s.busy and s.busy.kind or "no",
+      s.busy and (" (" .. s.busy.kind .. ")") or "",
       config.options.provider,
       #s.accepted,
       #s.decisions
