@@ -54,8 +54,11 @@ COMMANDS                                                    *sherpa-commands*
 :Sherpa goto             Jump to the change under review.
 :Sherpa back             Jump back to the view before the last jump.
 :Sherpa follow [on|off]  Set or toggle follow mode.
-:Sherpa stop             End the session at once. Accepted changes stay.
+:Sherpa stop             End the session at once. Accepted changes stay and the
+                         sidebar closes.
 :Sherpa status           Print the session state.
+:Sherpa                  Start a session, or show or hide the sidebar of the
+                         running one.
 
 ==============================================================================
 MAPPINGS                                                    *sherpa-mappings*
@@ -80,15 +83,22 @@ SIDEBAR                                                      *sherpa-sidebar*
 A full height split on the right made of two ordinary windows. From the top:
 
     Sherpa              the scrollable log of the session, half the height
-    Status              the state, the step you are on and the goal, about a
-                        third of the lower half
-    Progress            a segmented bar filled up to the current step
-    (plan steps)        after a blank row
+    Status              the live state in the title, for example
+                        "Status  ● planning (22s)", and the step you are on
+    Planned Tasks       the numbered steps of the plan
     Possible Commands   the keys that apply right now
 
-The bar follows the current step: on step 3 of 6 it is half full before that
-change is accepted, and on the last step it is full. Status tells review from
-done. With no current step it shows the completed steps.
+While a proposed plan waits for you, the tasks start with
+"○ 0. Proposed plan, waiting for user acceptance". It goes away when you accept
+the plan or ask for a revision. The log has the summary, not the tasks.
+
+                                                       *sherpa-sidebar-border*
+The section with the cursor has a heavy border in an accent color of your
+colorscheme, and gets its normal one back when you leave it. The accent is the
+first of Title, Special, Function, DiagnosticInfo, Identifier and Statement
+that differs from WinSeparator and Normal. It is picked again on |ColorScheme|.
+Define SherpaBorderFocus or SherpaBorder to choose it yourself. Only options
+local to the sidebar windows are set.
 
 Reach the sidebar with normal window commands or |:Sherpa| activity. In it:
 
@@ -99,7 +109,9 @@ The log follows new output while its cursor is on the last line. When you have
 scrolled back, new output does not move your view and the title shows that
 there is more below. Resize the sidebar like any window; the width is kept.
 The heights follow the terminal and keep your place in the log. On a short
-terminal the lower half lists only the current step and drops its blank rows.
+terminal the lower half lists only the tasks around the current one and drops
+its blank rows. A plan that waits for acceptance is always listed whole and
+scrolls when it is longer than the window.
 
 ==============================================================================
 EDIT MODE                                                       *sherpa-edit*
@@ -126,6 +138,10 @@ is lost: plan progress, the conversation, and work that is not accepted.
              in buffers that also hold unsaved edits of yours.
     Nuke     N. End the session and take the accepted changes back out.
 
+Exit, Nuke and |:Sherpa| stop close every Sherpa window and put the cursor back
+in the code. Cancel and a refused Nuke leave them as they are. `:Sherpa panel`
+shows the log of the ended session again.
+
 The agent is stopped first in both cases. Nuke works from the snapshots taken
 at each accept and never from git. Edits that are not from the session are
 kept. If they cannot be separated from a session change, or a file is gone,
@@ -147,9 +163,11 @@ HIGHLIGHTS                                                *sherpa-highlights*
 
 Links to your colorscheme, all overridable:
 SherpaAdd, SherpaDelete, SherpaAddSign, SherpaDeleteSign, SherpaHint,
-SherpaActivity, SherpaTitle, SherpaStep, SherpaDivider, SherpaProgress,
-SherpaProgressMuted, SherpaUser, SherpaAgent, SherpaAgentName, SherpaOk,
-SherpaBusy, SherpaWaiting.
+SherpaActivity, SherpaTitle, SherpaStep, SherpaDivider, SherpaUser,
+SherpaAgent, SherpaAgentName, SherpaOk, SherpaBusy, SherpaWaiting.
+
+Not defined by default, used when you define them:
+SherpaBorder, SherpaBorderFocus. See |sherpa-sidebar-border|.
 
 Edit mode colors, orange mixed into the Normal background:
 SherpaEditSign, SherpaUserEdit, SherpaEditBadge, SherpaEditHint.

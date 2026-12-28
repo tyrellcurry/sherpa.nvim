@@ -60,8 +60,8 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
 1. Open Neovim in a project (the working directory is the session root).
 2. `<leader>as` (or `:Sherpa start`), type a goal, press Enter.
 3. The Sherpa sidebar opens on the right: the scrollable Sherpa log on the top
-   half, and under it Status, the Progress bar, the plan steps and the commands
-   that apply. Your code keeps the left side and your cursor stays where it was.
+   half, and under it Status with the planned tasks and the commands that apply.
+   Your code keeps the left side and your cursor stays where it was.
 4. If the agent needs a decision it pauses. `<leader>aa` opens the options: press a
    number, or `c` to type your own answer.
 5. Review the plan, then `<leader>aa` to accept it (or `<leader>ar` to revise it).
@@ -76,7 +76,8 @@ Run `:checkhealth sherpa` to verify the provider and the mappings.
    - `<leader>ad` discard, then `<leader>aa` to regenerate
 8. Repeat until the sidebar says `done`.
 9. `<leader>ax` ends the session. It asks first: Cancel, Exit and keep what you
-   accepted, or Nuke the session and take the accepted changes back out.
+   accepted, or Nuke the session and take the accepted changes back out. Either
+   way the sidebar closes and you are back in your code.
 
 ## Commands and mappings
 
@@ -110,6 +111,7 @@ Commands without a default key:
 | `:Sherpa exit keep`             | End the session without the dialog, keep accepted changes |
 | `:Sherpa exit nuke`             | End the session without the dialog, revert accepted changes |
 | `:Sherpa stop`                  | End the session at once, accepted changes stay as they are |
+| `:Sherpa`                       | Start a session, or show or hide the sidebar of the running one |
 | `:Sherpa status`                | Print the session state                                   |
 
 `:Sherpa ask` accepts a range, so `:'<,'>Sherpa ask why is this here?` works too.
@@ -129,18 +131,40 @@ top down:
 - **Sherpa**: the whole conversation and every tool call, with a header and a thin
   rule for the plan and for each step. It scrolls, and it gets the top half of the
   sidebar.
-- **Status**: the session state, the step you are on and the goal. It takes about a
-  third of the lower half, so Progress always starts at the same row.
-- **Progress**: a segmented bar that fills up to the current step.
-- The plan steps, after a blank row.
+- **Status**: the live state is in the title itself, for example
+  `Status  ● planning (22s)` while the agent works or
+  `Status  ■ waiting for you: review the plan` when it is your turn. Under it is the
+  step you are on.
+- **Planned Tasks**: the numbered steps of the plan, with `✓` for done, `▶` for the
+  current one and `○` for the rest.
 - **Possible Commands**: the keys that apply right now.
 
-The bar follows the step you are on, not only the steps you finished: on step 3 of
-6 it is half full while that change is still under review. Without a current step
-(no plan yet, or a plan you have not accepted) it shows the completed steps, which
-is an empty bar in a new session. On the last step the bar is full while that
-change is still under review; Status tells review from done. A revised plan keeps
-the finished steps and changes the total.
+While a proposed plan waits for you, the list starts with task 0:
+
+```
+─ Status  ■ waiting for you: review the plan ───────────
+
+  Planned Tasks
+  ○ 0. Proposed plan, waiting for user acceptance
+  ○ 1. Create the greet module
+  ○ 2. Add a farewell function
+
+  Possible Commands
+  <leader>aa accept plan  <leader>ar revise
+  <leader>aq ask  <leader>ax exit
+```
+
+Task 0 goes away as soon as you accept the plan or ask for a revision of it. The log
+shows the plan summary and does not repeat the tasks.
+
+The section you are in has a heavy border in an accent color of your colorscheme:
+the title rule, the left edge and, with `laststatus=3`, the separator below it. It
+goes back to the normal separator color when you leave. Sherpa uses the first of
+`Title`, `Special`, `Function`, `DiagnosticInfo`, `Identifier` and `Statement` that
+looks different from your separators and your text, and picks again when you switch
+themes. Define the highlight groups `SherpaBorderFocus` or `SherpaBorder` to choose
+yourself. Only options of the sidebar windows are set; your colorscheme groups, your
+global options and your code windows are not touched.
 
 Focus and scrolling work the way windows always do: `<C-w>l`, your own window
 mappings, the mouse, or `:Sherpa activity`. Inside the log, scroll with any normal
@@ -152,12 +176,14 @@ The log follows new output only while its cursor is on the last line. If you
 scrolled back to read something, new output is appended without moving your view
 and the title shows `new below (G)`; go to the end to follow again.
 
-Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The text and the
-bar adapt to the width, and the width is remembered when you hide and show the
-sidebar. The heights follow the terminal: the log keeps half, and your place in the
-log and the focused window stay as they were. When the lower half runs out of rows
-it first lists only the current step, then drops the blank rows and the goal, so
-the state, Progress, the current step and the commands stay visible.
+Resize the sidebar like any window (`<C-w><`, `<C-w>>`, the mouse). The text adapts
+to the width, and the width is remembered when you hide and show the sidebar. The
+heights follow the terminal: the log keeps half, and your place in the log and the
+focused window stay as they were. When the lower half runs out of rows it first
+lists only the tasks around the current one, then drops the blank rows and the
+details, so the state, the current task and the commands stay visible. A plan that
+waits for your acceptance is always listed whole: a long one takes up to two thirds
+of the sidebar, and if that is not enough it goes below the commands and scrolls.
 `panel = { position = "bottom" }` brings back the older layout under the code.
 
 ## How a session works
@@ -186,7 +212,11 @@ the state, Progress, the current step and the commands stay visible.
   it. The review is feedback only. Applying it still takes `<leader>aa`.
 - **Exit.** `<leader>ax` opens a dialog that says what would be lost. Cancel is
   selected first and is what `<Esc>` does. Exit ends the session and keeps every
-  accepted change. Nuke ends it and takes the accepted changes back out.
+  accepted change. Nuke ends it and takes the accepted changes back out. Both close
+  the sidebar, its copies in other splits and tabs, and any open Sherpa prompt, and
+  put the cursor back in the code window you came from. Cancel and a refused Nuke
+  leave everything as it is. After the end, `:Sherpa` starts a new session and
+  `:Sherpa panel` shows the log of the last one.
 - **Follow and explore.** With follow mode on, a new change is shown in your editor
   window only if you have not moved since you asked for it. If you moved, switched
   windows, or are not in normal mode, nothing moves and you get a notification;
@@ -231,8 +261,10 @@ Edit mode temporarily holds unaccepted text in a real buffer, so it is fenced in
 ### Exit and Nuke
 
 - Exit keeps accepted changes. Buffers that only hold accepted changes are saved.
-  A buffer that also holds unsaved edits of yours is never written for you; the
-  log names it.
+  A buffer that also holds unsaved edits of yours is never written for you; a
+  notification and the log name it.
+- Once a session has ended, nothing it still had in flight can open the sidebar
+  again, start a turn or write to the log of the next session.
 - Nuke only uses the snapshots Sherpa took at each accept (the buffer text before
   and after). It never runs `git reset`, `git checkout` or any other git command,
   and it does not restore whole files from an old copy.
@@ -303,7 +335,7 @@ The test suite passes its own scripts.
 ## Tests
 
 ```sh
-make test                       # 70 tests, isolated Neovim, no network, no agent
+make test                       # 82 tests, isolated Neovim, no network, no agent
 make test FILTER=safety         # only tests whose name contains "safety"
 make smoke-claude               # real claude CLI on a temporary fixture (uses tokens)
 make smoke-codex                # real codex CLI on a temporary fixture (uses tokens)
@@ -330,6 +362,9 @@ The test run ignores your Neovim config and uses temporary XDG directories.
   as changed on disk, which makes Nuke refuse.
 - Edit mode works on one buffer at a time, like the change it edits. If the buffer
   is wiped while editing, the hand edits are lost; the file on disk is not touched.
+- The focus border has no right side, because the sidebar ends at the screen edge.
+  Without `laststatus=3` the bottom side is the status line, which your colorscheme
+  already draws differently for the current window.
 - The `EDIT` badge covers the end of the first visible line of the window.
 - Read-only operation is enforced by the agent CLI flags, not by Sherpa itself.
   A custom provider command that grants write tools is not detected.
