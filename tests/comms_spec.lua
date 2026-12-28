@@ -66,9 +66,9 @@ end
 
 T.test("wrap: rows fit, cover the whole line and break at good places", function()
   local function rows(line, width, indent)
-    return vim.tbl_map(function(r)
+    return vim.iter(ipairs(wrap.rows(line, width, indent or 0, 8))):map(function(_, r)
       return line:sub(r[1] + 1, r[2])
-    end, wrap.rows(line, width, indent or 0, 8))
+    end):totable()
   end
   T.eq({ "short" }, rows("short", 10))
   T.eq({ "" }, rows("", 10))
@@ -433,7 +433,7 @@ T.test("outcomes: one short message per action, proposed and applied told apart"
   T.eq("done", s.state)
   for _, text in ipairs({
     "Plan proposed: Fix add and document it.",
-    "Plan accepted. Starting step 1 of 3: Fix add.",
+    "Starting step 1 of 3: Fix add.",
     "Proposed, not applied yet: Fix add (calc.lua:4)",
     "Revised proposal, not applied yet: Fix add (calc.lua:4)",
     "No changes to the proposal. It is not applied yet.",
@@ -490,4 +490,121 @@ T.test("outcomes: a decision is one message with its options, and guidance is in
   s:edit()
   T.ok(status():find("Nothing is saved or applied yet", 1, true) and status():find("finish and review", 1, true))
   s:edit()
+end)
+
+-- What the user did ------------------------------------------------------------------------
+
+--- The text of every You entry, in order.
+local function mine()
+  local out, on = {}, false
+  for _, l in ipairs(panel.log_lines()) do
+    if l == "You" then
+      out[#out + 1], on = "", true
+    elseif not l:find("^  ") then
+      on = false
+    elseif on then
+      out[#out] = out[#out] .. (out[#out] ~= "" and "\n" or "") .. l:sub(3)
+    end
+  end
+  return out
+end
+
+T.test("you: every decision and workflow command is one entry, typed text is kept", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local decision = { type = "decision", question = "Style?", options = { { label = "A", detail = "plain" }, { label = "B" } } }
+  local calls = H.script({
+    plan = { H.plan },
+    replan = { H.plan },
+    step = { decision, H.fix, H.fix, H.fix, H.fix, H.doc, { type = "done" } },
+    revise = { H.fix },
+    ask = { { type = "answer", text = "because" }, { hang = true } },
+    review = { { type = "review", feedback = "Fine." } },
+  })
+  local want = {}
+  --- Do something and expect just these entries for it.
+  local function check(entries, fn)
+    fn()
+    if H.session() and H.session().busy and not H.session().hangs then
+      H.idle()
+    end
+    vim.list_extend(want, entries)
+    T.eq(want, mine())
+  end
+  check({ "Goal: fix calc" }, function()
+    sherpa.start("fix calc")
+  end)
+  local s = H.session()
+  check({ "why?" }, function()
+    sherpa.ask("why?", false)
+  end)
+  check({ "Revise the plan: shorter" }, function()
+    sherpa.revise("shorter")
+  end)
+  check({ "Discarded the plan." }, sherpa.discard)
+  check({ "Continued." }, sherpa.accept)
+  check({ "Accepted the plan." }, sherpa.accept)
+  check({ "Decision: A (plain)" }, function()
+    sherpa.decide("1")
+  end)
+  check({ "Revise: smaller" }, function()
+    sherpa.revise("smaller")
+  end)
+  check({ "Discarded the change." }, sherpa.discard)
+  check({ "Continued." }, sherpa.next)
+  check({ "Started editing the change." }, sherpa.edit)
+  check({ "Finished editing." }, sherpa.edit)
+  check({ "Started editing the change." }, sherpa.edit)
+  api.nvim_buf_set_lines(s.proposal.bufnr, 3, 4, false, { "  return b + a" })
+  check({ "Edited the change by hand." }, sherpa.edit)
+  s.hangs = true
+  check({ "sure?" }, function()
+    sherpa.ask("sure?", false)
+  end)
+  check({ "Cancelled the agent." }, sherpa.cancel)
+  s.hangs = nil
+  check({ "Asked for a new plan." }, function()
+    s:replan("")
+  end)
+  check({ "Replan: other order" }, function()
+    sherpa.replan("other order")
+  end)
+  check({ "Accepted the plan." }, sherpa.accept)
+  -- The file changes under the proposal, so another one is asked for.
+  api.nvim_buf_set_lines(s.proposal.bufnr, 0, 1, false, { "local M = {} --" })
+  s:check_stale()
+  check({ "Asked for a fresh change." }, sherpa.next)
+  check({ "Accepted the change." }, sherpa.accept)
+
+  -- Looking around is not an entry, and neither is what was refused.
+  check({}, function()
+    for _, command in ipairs({ "goto", "back", "follow off", "follow on", "activity", "activity", "panel", "panel", "status", "cancel", "next", "decide 1", "exit sideways" }) do
+      vim.cmd("silent Sherpa " .. command)
+    end
+    sherpa.exit()
+    api.nvim_feedkeys(api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
+  end)
+  check({ "Stopped the session." }, sherpa.stop)
+  T.ok(calls[#calls].prompt:find("Asked to replan: other order", 1, true), "the agent is told as before")
+end)
+
+T.test("you: the agent does not repeat it, and a fix and an exit say what was chosen", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  local issues = { type = "final_review", verdict = "issues", summary = "The comment is wrong.", unverified = {} }
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, { type = "done" }, H.doc }, final = { issues } })
+  T.eq({ "Goal: fix calc", "Accepted the plan." }, mine())
+  T.ok(H.log():find("You\n  Accepted the plan.\n\nAgent\n  Starting step 1 of 3: Fix add.", 1, true), H.log())
+  s:accept()
+  H.idle()
+  T.eq("held", s.state)
+  s:next()
+  H.idle()
+  T.eq({ "Accepted the change.", "Asked for a fix." }, vim.list_slice(mine(), 3))
+  -- A refused Nuke stays in the log of the session that goes on.
+  api.nvim_buf_set_lines(0, 3, 4, false, { "  return a * b" })
+  s:exit("nuke")
+  T.ok(H.log():find("You\n  Chose Nuke.\n\nx Nuke refused.", 1, true), H.log())
+  s:exit("keep")
+  T.eq({ "Chose Nuke.", "Chose Save & Exit." }, vim.list_slice(mine(), 5))
 end)

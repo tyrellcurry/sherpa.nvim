@@ -57,10 +57,19 @@ T.test("exit: the dialog explains, Cancel is the default and Esc does nothing", 
     keys(" ax")
     T.ok(in_float(), "dialog opened")
     local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-    T.ok(text:find("Sessions are not saved", 1, true))
-    T.ok(text:find("any work that is not accepted yet", 1, true))
     T.ok(text:find("The proposal under review is not applied and will be lost", 1, true))
     T.ok(text:find("Accepted so far: 1 change in 1 file.", 1, true))
+    T.eq({
+      "",
+      " ! The proposal under review is not applied and will be lost.",
+      " Accepted so far: 1 change in 1 file.",
+      "",
+      "   Cancel        Keep working.",
+      "   Save & Exit   Save accepted changes and exit.",
+      "   Nuke          Undo session changes and exit.",
+      "",
+      " Nuke preserves unrelated edits and stops on conflicts.",
+    }, api.nvim_buf_get_lines(0, 0, -1, false))
     T.ok(api.nvim_get_current_line():find("Cancel", 1, true), "Cancel is selected first")
     keys(how)
     vim.wait(30)
@@ -78,7 +87,7 @@ local function selected(group)
   local out = {}
   for _, m in ipairs(api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })) do
     if m[4].line_hl_group == (group or "PmenuSel") then
-      out[#out + 1] = api.nvim_buf_get_lines(0, m[2], m[2] + 1, false)[1]:match("%S+")
+      out[#out + 1] = api.nvim_buf_get_lines(0, m[2], m[2] + 1, false)[1]:match("^%s*(.-)%s%s")
       T.eq({ m[2] + 1, 0 }, api.nvim_win_get_cursor(0), "the cursor is on the selected row")
     else
       T.eq("WarningMsg", m[4].line_hl_group, "no other row is styled as an option")
@@ -97,34 +106,34 @@ T.test("exit: the dialog only moves between the three choices", function()
   T.eq("Cancel", selected())
   for _, move in ipairs({
     { "k", "Cancel" },
-    { "j", "Exit" },
+    { "j", "Save & Exit" },
     { "<Down>", "Nuke" },
     { "j", "Nuke" },
-    { "<Up>", "Exit" },
+    { "<Up>", "Save & Exit" },
     { "k", "Cancel" },
-    { "<Down>", "Exit" },
+    { "<Down>", "Save & Exit" },
   }) do
     keys(move[1])
     T.eq(move[2], selected(), move[1])
   end
 
-  -- With Exit selected, nothing else moves, selects, confirms or closes.
+  -- With Save & Exit selected, nothing else moves, selects, confirms or closes.
   for c = 33, 126 do
     local key = string.char(c)
     if not key:find("[jk:]") then
       keys(key == "<" and "<lt>" or key)
       T.eq(win, api.nvim_get_current_win(), key .. " does not close the dialog")
-      T.eq("Exit", selected(), key)
+      T.eq("Save & Exit", selected(), key)
       T.eq("n", api.nvim_get_mode().mode, key)
     end
   end
   for _, key in ipairs({ "<Left>", "<Right>", "<Home>", "<End>", "<PageDown>", "<C-d>", "<C-f>", "<C-v>", "<Space>", "<Tab>", "<BS>", " aa" }) do
     keys(key)
-    T.eq("Exit", selected(), key)
+    T.eq("Save & Exit", selected(), key)
   end
   api.nvim_win_set_cursor(win, { 2, 9 })
   vim.cmd("doautocmd CursorMoved")
-  T.eq("Exit", selected(), "a cursor moved in any other way is put back")
+  T.eq("Save & Exit", selected(), "a cursor moved in any other way is put back")
 
   local footer = api.nvim_win_get_config(win).footer[1][1]
   T.eq(" j/k or Up/Down select  <CR> confirm  <Esc> cancel ", footer)

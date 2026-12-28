@@ -156,7 +156,7 @@ T.test("final review: work that is already there gets no invented change", funct
   H.idle()
   T.eq({ "done", "final", 2 }, { s.state, calls[2].kind, #calls })
   T.eq(before, H.read("calc.lua"))
-  T.ok(H.log():find("Plan accepted. Starting step 1 of 1: Final Review.", 1, true))
+  T.ok(H.log():find("Starting step 1 of 1: Final Review.", 1, true))
 end)
 
 T.test("final review: replies are checked", function()

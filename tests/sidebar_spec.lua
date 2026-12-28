@@ -45,13 +45,16 @@ local function pinned(when)
   local below = rows >= 10 and 1 or 0
   T.ok(lines[#lines - below]:find("^ Status  "), when .. ": Status is at the bottom")
   T.eq(rows >= 8, lines[#lines - below - 1] == "", when .. ": with an empty row above it")
-  for win, gap in pairs({ [plan] = panel.pins.plan_gap or 0, [panel.log_win] = panel.pins.log_gap or 0 }) do
-    local c = gap ~= 0 and api.nvim_win_get_config(gap)
-    T.eq(api.nvim_win_get_height(win) >= 7, c and true or false, when .. ": a blank row where there is room")
-    if c then
-      T.eq({ win, 0, 1, api.nvim_win_get_width(win) - 1, 1, false }, { c.win, c.row, c.col, c.width, c.height, c.focusable }, when)
+  for name, win in pairs({ plan_gap = plan, log_gap = panel.log_win, log_pad = panel.log_win }) do
+    local gap, height = panel.pins[name], api.nvim_win_get_height(win)
+    T.eq(height >= 7, gap ~= nil, when .. ": a blank row where there is room")
+    if gap then
+      local c = api.nvim_win_get_config(gap)
+      local at = name == "log_pad" and { "SW", height - 1 } or { "NW", 0 }
+      T.eq({ win, at[1], at[2], 0, api.nvim_win_get_width(win), 1, false }, { c.win, c.anchor, c.row, c.col, c.width, c.height, c.focusable }, when)
       T.eq({ "" }, api.nvim_buf_get_lines(api.nvim_win_get_buf(gap), 0, -1, false), when .. ": which is blank")
       T.eq("", api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, 1, false)[1], when .. ": over an empty line")
+      T.eq(vim.wo[win].statuscolumn, vim.wo[gap].statuscolumn, when .. ": with the edge of its section")
     end
   end
   if panel.plan_win and at[2] > 0 then
@@ -245,7 +248,7 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
   local top = vim.fn.line("w0")
   for i = 1, 3 do
     keys("<C-y>")
-    panel.uncover(false) -- WinScrolled
+    panel.settle(panel.plan_win, false) -- WinScrolled
     vim.cmd("doautocmd CursorMoved") -- comes with the next key
     clear("scrolled up")
     T.eq(top - i, vim.fn.line("w0"), "scrolling is not undone")
@@ -498,6 +501,7 @@ T.test("activity: full history scrolls, updates keep the reader's place", functi
   T.eq(1, api.nvim_win_get_cursor(0)[1], "normal motions scroll the whole history")
   keys("12j")
   vim.cmd("normal! zt")
+  vim.cmd("doautocmd CursorMoved")
   local view = vim.fn.winsaveview()
   s:log("agent", "something new")
   s:log("warn", "careful")
