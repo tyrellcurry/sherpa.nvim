@@ -26,7 +26,7 @@ no plugin manager.
 For real work it needs one agent CLI on your PATH, already logged in: `claude`
 (the default) or `codex`, or a command of your own. Choose it, the model and
 the effort in |sherpa-settings|. The "fake" provider runs a demo session
-without any.
+without any. Another plugin can bring more, see |sherpa-providers|.
 
 INSTALLATION WITHOUT A PLUGIN MANAGER                        *sherpa-install*
 
@@ -254,7 +254,152 @@ for this session only. The file has the three names and nothing else: Sherpa
 never reads or stores a login or a key.
 
 A selection is passed on as `--model` and `--effort`, in the place of the ones
-in the `cmd` of the provider.
+in the `cmd` of the provider. A provider from another plugin can have other
+flags, or take no model or no effort. Its row is then not there.
+
+==============================================================================
+PROVIDERS                                                   *sherpa-providers*
+
+A provider is an agent that you can choose: "claude", "codex", the "fake"
+demo, those that other plugins register, and your own. Each uses an adapter,
+which knows how to start one kind of agent and how to read what it prints.
+
+`providers` in setup() changes a provider, or adds one: >lua
+    require("sherpa").setup({
+      provider = "work",
+      providers = {
+        claude = { cmd = { "my-claude", "-p", "--tools", "Read" } },
+        work = { format = "claude", name = "Claude at work",
+                 env = { CLAUDE_CONFIG_DIR = "/home/me/.claude-work" } },
+        script = { format = "text", cmd = { "my-agent" } },
+        codex = false,              -- not offered
+      },
+    })
+<
+    format      the name of the adapter. A provider that has the name of an
+                adapter uses that one, and any other "text" if you say nothing
+    cmd         a list of strings, or a function that returns one, see below.
+                Without it the command of the adapter is used
+    env         more environment variables for the command
+    timeout_ms  instead of the one for all providers
+    name        what the sidebar and the settings call it
+
+The formats are "claude" (stream-json), "codex" (JSONL), "text", where the
+whole output is the reply, and every adapter that is registered. Anything else
+in the entry is for the adapter.
+
+The command must be read-only. Sherpa relies on it for that, and adds nothing
+to it but the model and the effort that you select.
+
+                                            *sherpa-adapter* *sherpa-register*
+Another plugin, or your config, adds a provider with >lua
+    require("sherpa.provider").register({name}, {adapter})
+<
+It can be called before or after setup() and at any time in a session. The
+provider is then in |sherpa-settings|, and `provider = "name"` in setup()
+starts with it. The {name} has letters, digits, "_" and "-". The same one
+again replaces the adapter. The built-in names cannot be taken, and a mistake
+in {adapter} is an error in the line that registers it.
+
+This is all of a plugin for a CLI that prints one event per line, a word and a
+text with a tab between them: >lua
+    require("sherpa.provider").register("parrot", {
+      name = "Parrot",
+      cmd = { "parrot", "--look-only", "-" },
+      model = { flags = { "--voice", "-v" }, values = { "grey", "macaw" } },
+      effort = { flags = { "--pitch" }, values = { "low", "loud" } },
+      parser = function()
+        local reply, err
+        return {
+          line = function(line, emit, act)
+            local event, text = line:match("^(%l+)\t(.*)$")
+            if event == "squawk" then
+              emit(text)
+            elseif event == "peck" then
+              act(text == "grep" and "search" or "read")
+            elseif event == "egg" then
+              reply = text
+            elseif event == "fall" then
+              err = text
+            end
+          end,
+          finish = function()
+            return reply, err
+          end,
+        }
+      end,
+    })
+<
+With `if pcall(require, "sherpa.provider")` around it, the plugin also loads
+where Sherpa is not installed. tests/fixtures/sherpa-parrot.nvim is a whole
+one with its CLI.
+
+An adapter has one of `parser` and `run`, and the rest if it needs it:
+
+    name      what people call it
+    cmd       the command, which must be read-only by itself. The prompt is
+              written to its stdin, which is then closed, and it runs in the
+              directory of the session. A list of strings, or a function
+              `cmd(request, opts)` that returns one for each turn. Without it
+              the adapter is only a `format` for `providers`
+    env, timeout_ms
+              as in `providers`
+    parser    a function that returns the reader of one turn, see below
+    run       a function that does the turn without a command, see below
+    model     `flags` are the ways in which the command takes a model: the
+              first is the one that is passed, and all of them are replaced
+              when the user has one in `cmd`. Leave them out if your `cmd` or
+              `run` reads `request.model`. `values` are the models to offer, a
+              list or a function `values(opts)`. Any other can be typed.
+              Without `model` none can be chosen
+    effort    the same. Only what is in `values` can be chosen, a list or a
+              function `values(model, opts)`, where the model can be nil
+
+`request` has the `prompt`, the `cwd`, and the `model` and the `effort`, which
+are nil if nothing was selected. Its `kind` is what the turn is for: "plan",
+"replan", "step", "revise", "ask", "review" or "final". `opts` is what
+`providers` has for this provider, on top of what the adapter has. Other
+fields of `request` are internal and can change.
+
+                                                              *sherpa-parser*
+`parser()` returns two functions. They run in a |lua-loop-callbacks| context.
+
+    line(line, emit, act)
+              gets each line of stdout that is not empty. `emit(text)` is for
+              what the agent says before its reply, and shows in Chat at once.
+              Leave out tool calls, their results, reasoning and progress.
+              `act(what)` moves the loading bar: "read", "search", "web",
+              "run", "tool", or "reply:plan" and so on when it writes a reply
+              of that type. `act(nil)` says that it is over
+    finish(emit)
+              is called when the process has ended, and returns the reply, or
+              nil and an error. Without either, the exit code and stderr are
+              shown
+
+The reply is the text with the JSON object that the prompt asks for. It must
+not be emitted. If the CLI does not say which text is the last one, let >lua
+    local said = require("sherpa.provider").messages()
+<find out: `said.add(text, emit)` emits a text when another one follows,
+`said.release(emit)` when a tool call does, and `said.failed(err, emit)`
+when the turn failed. Text that is a reply is never emitted.
+
+                                                         *sherpa-adapter-run*
+`run(request, callbacks, opts)` is for an agent that is not a command, such as
+one behind a local server: >lua
+    run = function(request, callbacks, opts)
+      local job = my_client.ask(opts.url, request.prompt, {
+        on_text = callbacks.on_message,
+        on_end = function(err, reply) callbacks.on_done(err, reply) end,
+      })
+      return { cancel = function() job:stop() end }
+    end
+<
+`on_message(text)`, `on_activity(what)` and `on_done(err, reply)` are like
+`emit`, `act` and what `finish` returns. They can be called at any time and in
+any callback. `cancel` is called when the user cancels, when the turn takes
+too long, and when Neovim exits. It has to stop the work at once. After it,
+and after `on_done`, nothing that is reported counts any more. `run` must not
+write to the project either.
 
 ==============================================================================
 SIDEBAR                                                      *sherpa-sidebar*
@@ -416,7 +561,8 @@ Nuke is refused as a whole and nothing is changed.
 SAFETY                                                        *sherpa-safety*
 
 - The agent runs read-only. Only accepting a change, or Nuke reverting one,
-  changes a file for good.
+  changes a file for good. It is the command of the provider that keeps it so,
+  see |sherpa-providers|.
 - Paths outside the working directory are rejected.
 - A file that changed on disk is never overwritten. `:Sherpa accept` puts the
   change on top of the new text, still as a proposal. Where they overlap the
