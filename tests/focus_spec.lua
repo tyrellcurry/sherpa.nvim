@@ -82,7 +82,7 @@ local function everywhere(t)
       end)
       -- A draft about a selection, with the cursor in the middle of it.
       t.keys("<C-w>h3GVj:Sherpa chat<CR>why this<Esc>b")
-      T.eq({ "calc.lua:3-4", { 1, 4 } }, t.lua("return { KEPT()[5], KEPT()[6] }"))
+      T.eq({ "Lines 3-4", { 1, 4 } }, t.lua("return { KEPT()[5], KEPT()[6] }"))
     end
   end
 end
@@ -163,23 +163,27 @@ end)
 --- of the entry if it has one, loads the plugin and types the key again.
 local STAND_IN = [[
 vim.opt.rtp:remove(ROOT)
-vim.keymap.set("n", "<leader>ss", function()
-  vim.keymap.del("n", "<leader>ss")
-  if RHS then
-    vim.keymap.set("n", "<leader>ss", RHS, { desc = "Sherpa" })
-  end
-  vim.opt.rtp:append(ROOT)
-  vim.cmd("runtime plugin/sherpa.lua")
-  require("sherpa").setup(OPTS)
-  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Ignore><leader>ss", true, true, true), "i", false)
-end, { expr = true, desc = "Sherpa" })
+for _, mode in ipairs({ "n", "x" }) do
+  vim.keymap.set(mode, "<leader>ss", function()
+    for _, m in ipairs({ "n", "x" }) do
+      vim.keymap.del(m, "<leader>ss")
+      if RHS then
+        vim.keymap.set(m, "<leader>ss", RHS, { desc = "Sherpa" })
+      end
+    end
+    vim.opt.rtp:append(ROOT)
+    vim.cmd("runtime plugin/sherpa.lua")
+    require("sherpa").setup(OPTS)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Ignore><leader>ss", true, true, true), "i", false)
+  end, { expr = true, desc = "Sherpa" })
+end
 ]]
 local LAZY = [[
 vim.opt.rtp:remove(ROOT)
 vim.opt.rtp:prepend(LAZY)
 vim.go.loadplugins = true -- it does nothing without this, and -u NONE turns it off
 local tmp = vim.fn.tempname()
-require("lazy").setup({ { dir = ROOT, name = "sherpa.nvim", opts = OPTS, keys = { { "<leader>ss", RHS, desc = "Sherpa" } } } }, {
+require("lazy").setup({ { dir = ROOT, name = "sherpa.nvim", opts = OPTS, keys = { { "<leader>ss", RHS, mode = { "n", "x" }, desc = "Sherpa" } } } }, {
   root = tmp .. "/plugins", lockfile = tmp .. "/lock.json", state = tmp .. "/state.json", defaults = { lazy = true },
   install = { missing = false }, checker = { enabled = false }, change_detection = { enabled = false }, rocks = { enabled = false },
 })
@@ -187,7 +191,7 @@ require("lazy").setup({ { dir = ROOT, name = "sherpa.nvim", opts = OPTS, keys = 
 
 -- LAZY_NVIM is the path of a checkout of lazy.nvim. Without it only the stand-in is used:
 -- the tests need no other plugin.
-T.test("focus: a plugin manager that loads Sherpa on the start key", function()
+local function managed(fn)
   local managers = { ["a stand-in"] = STAND_IN, ["lazy.nvim"] = (vim.env.LAZY_NVIM or "") ~= "" and LAZY or nil }
   for name, manager in pairs(managers) do
     for _, rhs in ipairs({ "'<Cmd>Sherpa start<CR>'", "nil" }) do
@@ -196,14 +200,45 @@ T.test("focus: a plugin manager that loads Sherpa on the start key", function()
         T.eq(vim.NIL, t.lua("return package.loaded.sherpa"), name .. ": not loaded before the key")
         T.ok(t.lua("return vim.fn.maparg('<leader>ss', 'n') ~= ''"), name .. ": the key is there")
         T.eq(name == "lazy.nvim", t.lua("return package.loaded.lazy ~= nil"))
-        everywhere(t)
-        T.ok(t.lua("return vim.fn.maparg('<leader>ss', 'n')"):find("Sherpa start", 1, true), name)
-        t.keys(" sq")
-        t.keys("j<CR>")
-        T.eq(vim.NIL, t.lua("FIRST = nil return require('sherpa.panel').log_win"), "the session is over")
-        t.keys(" ss")
-        T.eq({ "message", "i" }, t.lua("return AT()"), name .. ": and the key starts the next one")
+        fn(t, name)
       end)
     end
   end
+end
+
+T.test("focus: a plugin manager that loads Sherpa on the start key", function()
+  managed(function(t, name)
+    everywhere(t)
+    T.ok(t.lua("return vim.fn.maparg('<leader>ss', 'n')"):find("Sherpa start", 1, true), name)
+    t.keys(" sq")
+    t.keys("j<CR>")
+    T.eq(vim.NIL, t.lua("FIRST = nil return require('sherpa.panel').log_win"), "the session is over")
+    t.keys(" ss")
+    T.eq({ "message", "i" }, t.lua("return AT()"), name .. ": and the key starts the next one")
+  end)
+end)
+
+T.test("focus: a plugin manager that loads Sherpa on the start key, with a selection", function()
+  managed(function(t, name)
+    local TEXT = "return { vim.api.nvim_buf_get_lines(vim.fn.bufnr('calc.lua'), 0, -1, false), vim.fn.getreg('\"') }"
+    local before = t.lua(TEXT)
+    t.keys("5GVkk ss")
+    T.eq({ "message", "i" }, t.lua("return AT()"), name)
+    t.see("what is selected", function(rows)
+      return tui.find(rows, "╭─ Message - Lines 3-5 ──")
+    end)
+    T.eq({ before, 0 }, t.lua("return { (function() " .. TEXT .. " end)(), CALLS or 0 }"), name .. ": nothing is changed or sent")
+    t.keys("Fix it<CR>")
+    t.see("the plan for it", function(rows)
+      return tui.find(rows, "[about calc.lua lines 3 to 5]") and tui.find(rows, "Plan proposed: A plan.") and tui.find(rows, "╭─ Message ──")
+    end)
+    -- The other key, that was not pressed, is there too.
+    t.keys("<Esc><C-w>h ss")
+    T.eq({ "message", "n" }, t.lua("return AT()"), name)
+    t.keys("<C-w>h4GV ss")
+    T.eq({ "message", "i" }, t.lua("return AT()"), name)
+    t.see("the next selection", function(rows)
+      return tui.find(rows, "╭─ Message - Line 4 ──")
+    end)
+  end)
 end)

@@ -287,8 +287,6 @@ local function blank_statusline(win, focused)
   end
 end
 
-local paint_message
-
 --- Draw the title and the border of every window that shows a section.
 function M.paint()
   local rest, accent = M.border_groups()
@@ -337,14 +335,14 @@ function M.paint()
       end
     end
   end
-  paint_message()
+  M.paint_message()
 end
 
 --- The keys of the Message box in Insert mode, as many as there is room for in its border.
 local function box_keys(room)
   if M.typing_mode() == "insert" then
-    for _, text in ipairs({ " <CR> send | <C-j> new line ", " <CR> send " }) do
-      if #text <= room then
+    for _, text in ipairs({ " <CR> send | <C-j> new line | <C-x> drop lines ", " <CR> send | <C-j> new line ", " <CR> send " }) do
+      if #text <= room and (M.message.about or not text:find("drop", 1, true)) then
         return text
       end
     end
@@ -352,8 +350,23 @@ local function box_keys(room)
   return ""
 end
 
+--- The title of the Message box, with the lines that the message is about. Those are never cut:
+--- the other words go first.
+local function box_title(room)
+  local about = M.message.about
+  if not about then
+    return trunc("Message", room)
+  end
+  for _, text in ipairs({ "Message - " .. about, about }) do
+    if vim.api.nvim_strwidth(text) <= room then
+      return text
+    end
+  end
+  return trunc(about:match("%d.*"), room)
+end
+
 --- Draw the border of the Message box: the title in its winbar, and the rest in pinned windows.
-function paint_message()
+function M.paint_message()
   local win = box_win()
   if not win then
     return
@@ -363,17 +376,12 @@ function paint_message()
   local group = focused and accent or rest
   local B = vim.fn.strdisplaywidth("╭") == 1 and { "╭", "╮", "╰", "╯", "─", "│" } or { "+", "+", "+", "+", "-", "|" }
   local width, height = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
-  local about = ""
-  if M.message.about then
-    about = trunc("about " .. M.message.about, math.max(1, width - 18))
-    about = "%#" .. group .. "#" .. B[5] .. "%#SherpaHint# " .. about:gsub("%%", "%%%%") .. " "
-  end
   local base = focused and "Normal" or "NormalNC"
   local wo = setlocal(win)
   wo.fillchars = "eob: ,lastline: ,wbr:" .. B[5] .. no_separator()
   wo.statuscolumn = string.rep(" ", BOX_SIDE)
   wo.winhighlight = string.format("EndOfBuffer:%s,WinSeparator:%s,WinBar:Normal,WinBarNC:NormalNC", rest, rest)
-  wo.winbar = string.format("%%#%s# %s%s%%#SherpaTitle# Message %s%%#%s#%%=%s ", group, B[1], B[5], about, group, B[2])
+  wo.winbar = string.format("%%#%s# %s%s%%#SherpaTitle# %s %%#%s#%%=%s ", group, B[1], B[5], box_title(math.max(1, width - 7)), group, B[2])
   blank_statusline(win, focused)
 
   local side = math.max(1, height - 1)
@@ -1068,6 +1076,12 @@ local function hints(s)
   named(1, "settings", "Configure", "Setup")
   named(2, "exit", "Exit")
   return out
+end
+
+--- Whether the cursor is in one of the sections, and not in a dialog or in the code.
+function M.in_sidebar()
+  local win = vim.api.nvim_get_current_win()
+  return nav.is_sherpa_buf(vim.api.nvim_win_get_buf(win)) and (win == M.log_win or win == M.input_win or win == M.plan_win)
 end
 
 --- How the user is in the Message box right now: "insert", "normal", or not at all.

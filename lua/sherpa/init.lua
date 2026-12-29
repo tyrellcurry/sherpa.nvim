@@ -27,6 +27,15 @@ local function need_session()
   return s
 end
 
+local VISUAL = "^[vV\22]"
+
+--- Leave Visual mode as <Esc> does, so that nothing that follows is done to the selection.
+local function end_selection()
+  if vim.api.nvim_get_mode().mode:find(VISUAL) then
+    vim.cmd("normal! \27")
+  end
+end
+
 local function prompt(title, text, fn, opts)
   opts = opts or {}
   if text and (text ~= "" or opts.allow_empty) then
@@ -139,13 +148,18 @@ end
 -- Actions ----------------------------------------------------------------------
 
 --- Start a session. The first message is the goal. In a session that is open this goes to the
---- Message box, from any window, and changes nothing else.
+--- Message box, from any window, and changes nothing else. With a selection in the code the
+--- message is about that.
 --- @param goal string|nil sent at once. Without it the user writes it, and nothing runs yet.
-function M.start(goal)
+--- @param ctx table|nil the lines it is about, by default the selection
+function M.start(goal, ctx)
   local s = active()
+  ctx = ctx or M.selection()
+  end_selection()
   if s and not (goal and (s.state == "new" or s.state == "done")) then
     if not goal then
-      return require("sherpa.chat").focus() or notify(NO_ROOM)
+      local chat = require("sherpa.chat")
+      return (ctx and chat.open(ctx, true) or not ctx and chat.focus()) or notify(NO_ROOM)
     end
     require("sherpa.panel").open()
     return notify("a session is already running. Use :Sherpa exit first")
@@ -161,11 +175,11 @@ function M.start(goal)
     s:open(goal ~= nil)
   end
   if not goal then
-    return chat.open()
+    return chat.open(ctx, ctx ~= nil)
   elseif s:can_send() then
-    return s:send(goal)
+    return s:send(goal, ctx)
   end
-  chat.keep(goal)
+  chat.keep(goal, ctx)
 end
 
 --- The one key that moves a session forward. The Overview says what it does right now.
@@ -212,13 +226,30 @@ function M.context(line1, line2)
   }
 end
 
+--- The lines that are selected in the code right now, in any Visual mode and in both directions.
+function M.selection()
+  if not vim.api.nvim_get_mode().mode:find(VISUAL) then
+    return nil
+  end
+  local from, to = vim.fn.line("v"), vim.fn.line(".")
+  from, to = math.min(from, to), math.max(from, to)
+  -- A closed fold is selected as a whole, as it is for a command.
+  local top, bottom = vim.fn.foldclosed(from), vim.fn.foldclosedend(to)
+  return M.context(top > 0 and top or from, bottom > 0 and bottom or to)
+end
+
 --- Send a message, or go to the Message box.
---- @param ctx table|nil what it is about, by default the line with the cursor
+--- @param ctx table|nil what it is about, by default the selection or the line with the cursor
 --- @param selected boolean|nil whether that is a selection
 function M.chat(text, ctx, selected)
   local s = need_session()
   if not s then
     return
+  end
+  if ctx == nil then
+    ctx = M.selection()
+    selected = ctx ~= nil
+    end_selection()
   end
   if ctx == nil and s.state ~= "new" then
     ctx = M.context()
@@ -232,6 +263,13 @@ function M.chat(text, ctx, selected)
 end
 
 M.ask = M.chat
+
+--- Take the lines off the next message.
+function M.detach()
+  if need_session() then
+    require("sherpa.chat").attach(nil)
+  end
+end
 
 --- Choose the provider, the model and the effort for what the agent does next.
 function M.settings()
@@ -487,7 +525,7 @@ end
 
 M.subcommands = {
   start = function(a)
-    M.start(a.text)
+    M.start(a.text, a.range > 0 and M.context(a.line1, a.line2) or nil)
   end,
   accept = M.accept,
   chat = function(a)
@@ -497,6 +535,7 @@ M.subcommands = {
     end
     M.chat(a.text, ctx, ctx ~= nil)
   end,
+  detach = M.detach,
   revise = function(a)
     M.revise(a.text)
   end,

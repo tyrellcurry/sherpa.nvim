@@ -1,13 +1,14 @@
 --- The default mappings, all under one prefix. The one that starts Sherpa is there from
---- setup() on. The others only exist while a session is open, and the one that cancels only
---- while the agent works. A key that is already mapped is left alone, and wherever a key is
---- shown the command stands in for one that is missing.
+--- setup() on, also in Visual mode: without it that would be s, which deletes what is
+--- selected. The others only exist while a session is open, and the one that cancels only while
+--- the agent works. A key that is already mapped is left alone, and wherever a key is shown the
+--- command stands in for one that is missing.
 local config = require("sherpa.config")
 
 local M = {}
 
 M.list = {
-  { name = "start", key = "s", modes = { "n" }, command = "start", desc = "start a session, or go to its Message box" },
+  { name = "start", key = "s", modes = { "n", "x" }, command = "start", desc = "start a session, or go to its Message box" },
   { name = "accept", key = "a", modes = { "n" }, command = "accept", desc = "do what the Overview says is next" },
   { name = "cancel", key = "x", modes = { "n" }, command = "cancel", desc = "cancel the agent", working = true },
   { name = "settings", key = "c", modes = { "n" }, command = "settings", desc = "choose the provider, the model and the effort" },
@@ -61,9 +62,7 @@ local function add(k)
         table.insert(M.skipped, mode .. " " .. lhs)
       end
     else
-      -- Typed from visual mode, so that the command gets the '<,'> range.
-      local rhs = mode == "x" and (":Sherpa " .. k.command .. "<CR>") or ("<Cmd>Sherpa " .. k.command .. "<CR>")
-      vim.keymap.set(mode, lhs, rhs, { silent = true, desc = "Agent: " .. k.desc })
+      vim.keymap.set(mode, lhs, "<Cmd>Sherpa " .. k.command .. "<CR>", { silent = true, desc = "Agent: " .. k.desc })
       table.insert(ours, { mode = mode, lhs = lhs, command = k.command, desc = "Agent: " .. k.desc })
     end
   end

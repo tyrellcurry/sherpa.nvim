@@ -29,19 +29,19 @@ T.test("keys: the defaults, and only the one that starts is there without a sess
   vim.g.mapleader = " "
   T.eq("<leader>s", require("sherpa.config").defaults.mappings.prefix)
   H.script({ plan = { H.plan } }, ON)
-  T.eq({ "n  ss start" }, ours())
+  T.eq({ "n  ss start", "x  ss start" }, ours())
   sherpa.start()
-  local all = { "n  sa accept", "n  sc settings", "n  sq exit", "n  ss start" }
+  local all = { "n  sa accept", "n  sc settings", "n  sq exit", "n  ss start", "x  ss start" }
   T.eq(all, ours())
   H.session():send("fix calc")
-  T.eq({ "n  sa accept", "n  sc settings", "n  sq exit", "n  ss start", "n  sx cancel" }, ours(), "one more while the agent works")
+  T.eq({ "n  sa accept", "n  sc settings", "n  sq exit", "n  ss start", "n  sx cancel", "x  ss start" }, ours(), "one more while the agent works")
   H.idle()
   T.wait(function()
-    return #ours() == 4
+    return #ours() == 5
   end, "it to go when the agent is done")
   T.eq(all, ours())
   sherpa.exit("keep")
-  T.eq({ "n  ss start" }, ours())
+  T.eq({ "n  ss start", "x  ss start" }, ours())
   sherpa.setup({ mappings = false })
   T.eq({}, ours())
   sherpa.start()
@@ -142,11 +142,11 @@ T.test("keys: chat has no key, and the command takes the line or the selection",
   api.nvim_win_set_cursor(0, { 3, 0 })
   keys("Vjj:Sherpa chat<CR>")
   T.eq(panel.input_win, api.nvim_get_current_win())
-  T.ok(H.title(panel.input_win):find("about calc.lua:3-5", 1, true))
+  T.ok(H.title(panel.input_win):find("Message - Lines 3-5", 1, true))
   keys("iexplain<CR>")
   H.call(calls, 2)
   T.ok(calls[2].prompt:find("calc.lua lines 3 to 5:", 1, true))
-  T.eq(nil, H.title(panel.input_win):find("about", 1, true), "only that message is about it")
+  T.eq(nil, H.title(panel.input_win):find("Line", 1, true), "only that message is about it")
   api.nvim_set_current_win(win)
   api.nvim_win_set_cursor(0, { 4, 0 })
   keys(":Sherpa chat<CR>")
