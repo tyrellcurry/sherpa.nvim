@@ -10,6 +10,10 @@ vim.o.columns = 160
 vim.o.lines = 50
 package.path = root .. "/tests/?.lua;" .. package.path
 
+-- Never the lists of models that the CLIs of this machine keep.
+vim.env.CLAUDE_CONFIG_DIR = vim.fn.tempname()
+vim.env.CODEX_HOME = vim.fn.tempname()
+
 local filter = vim.env.FILTER ~= "" and vim.env.FILTER or nil
 local shard, shards = (vim.env.SHARD or ""):match("^(%d+)/(%d+)$")
 local seen = 0

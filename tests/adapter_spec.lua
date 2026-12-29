@@ -177,6 +177,22 @@ end)
 
 -- Registering --------------------------------------------------------------------
 
+T.test("adapter: what can be chosen is a name, or an ID with a note", function()
+  fresh(function()
+    local parser = function() end
+    provider.register("noted", { cmd = { "sh" }, parser = parser, model = { flags = { "-m" }, values = {
+      "plain", { id = "best", note = " what\nis best " }, { id = "bare" }, { id = "empty", note = " " },
+    } }, effort = { values = function()
+      return { "low", { id = "high", note = "slow" }, { id = "--x" }, {}, { id = "odd", note = {} } }
+    end } })
+    T.eq({ { id = "plain" }, { id = "best", note = "what is best" }, { id = "bare" }, { id = "empty" } }, settings.model_items("noted"))
+    T.eq({ "plain", "best", "bare", "empty" }, settings.models("noted"))
+    T.eq({ { id = "low" }, { id = "high", note = "slow" }, { id = "odd" } }, settings.effort_items("noted"))
+    T.eq({ provider = "noted", effort = "high" }, settings.with({ provider = "noted" }, { effort = "high" }))
+    T.eq("sh -m best", command({ provider = "noted", model = "best" }))
+  end)
+end)
+
 T.test("adapter: registering works at any time, and says what is wrong", function()
   fresh(function()
     local parser = function() end
@@ -208,6 +224,8 @@ T.test("adapter: registering works at any time, and says what is wrong", functio
       { "x", { parser = parser, model = true }, "`model` is a table" },
       { "x", { parser = parser, effort = { flags = "--x" } }, "`effort.flags` is a list" },
       { "x", { parser = parser, model = { values = "x" } }, "`model.values` is a list" },
+      { "x", { parser = parser, model = { values = { { note = "no id" } } } }, "`model.values` is a list" },
+      { "x", { parser = parser, effort = { values = { { id = "low", note = 5 } } } }, "`effort.values` is a list" },
     }) do
       local ok, err = pcall(provider.register, case[1], case[2])
       T.ok(not ok and err:find(case[3], 1, true), case[3] .. ": " .. tostring(err))

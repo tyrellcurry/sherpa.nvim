@@ -26,6 +26,16 @@ local function strings(v)
   return true
 end
 
+--- Whether `v` is a list of what can be chosen: names, or tables with an `id` and a `note`.
+local function choices(v)
+  return type(v) == "table" and vim.islist(v) and strings(vim.tbl_map(function(item)
+    if type(item) ~= "table" then
+      return item
+    end
+    return (item.note == nil or type(item.note) == "string") and item.id or false
+  end, v))
+end
+
 --- What is wrong with an adapter, or nil.
 local function problem(a)
   if type(a) ~= "table" then
@@ -44,8 +54,8 @@ local function problem(a)
         return "`" .. what .. "` is a table"
       elseif spec.flags ~= nil and not (strings(spec.flags) and spec.flags[1]) then
         return "`" .. what .. ".flags` is a list of strings"
-      elseif spec.values ~= nil and type(spec.values) ~= "function" and not strings(spec.values) then
-        return "`" .. what .. ".values` is a list of strings or a function"
+      elseif spec.values ~= nil and type(spec.values) ~= "function" and not choices(spec.values) then
+        return "`" .. what .. ".values` is a list of strings, or of tables with an `id`, or a function"
       end
     end
   end

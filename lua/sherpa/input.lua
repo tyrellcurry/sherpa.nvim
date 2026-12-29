@@ -516,11 +516,15 @@ local OTHER = "Other model ID"
 
 --- Choose one of `items`, or go back with <Esc>.
 local function pick(title, items, current, on_pick, on_back)
-  local lines, at = {}, 1
+  local lines, at, width = {}, 1, 0
+  for _, item in ipairs(items) do
+    width = item.note and math.max(width, vim.fn.strdisplaywidth(item.label)) or width
+  end
   for i, item in ipairs(items) do
     local here = item.id == current and not item.other
     at = here and i or at
-    lines[i] = string.format(" %s %s%s", here and "●" or " ", item.label, item.note and ("   " .. item.note) or "")
+    local pad = (" "):rep(width - vim.fn.strdisplaywidth(item.label) + 3)
+    lines[i] = string.format(" %s %s%s", here and "●" or " ", item.label, item.note and (pad .. item.note) or "")
   end
   menu(lines, {
     title = title,
@@ -584,11 +588,13 @@ function M.settings(sel, opts, on_close)
 
   local function pick_value(at, what, title, values)
     local items = { { label = settings.default(sel.provider, what) } }
+    local listed = false
     for _, v in ipairs(values) do
-      items[#items + 1] = { id = v, label = v }
+      items[#items + 1] = { id = v.id, label = v.id, note = v.note }
+      listed = listed or v.id == sel[what]
     end
     if what == "model" then
-      if sel.model and not vim.tbl_contains(values, sel.model) then
+      if sel.model and not listed then
         items[#items + 1] = { id = sel.model, label = sel.model }
       end
       items[#items + 1] = { other = true, label = OTHER .. "…" }
@@ -606,13 +612,18 @@ function M.settings(sel, opts, on_close)
       { " Provider   " .. settings.name(sel.provider), pick_provider },
     }
     if settings.selectable(sel.provider, "model") then
-      rows[#rows + 1] = { " Model      " .. (sel.model or settings.default(sel.provider, "model")), function(i)
-        pick_value(i, "model", "Model for " .. settings.name(sel.provider), settings.models(sel.provider))
+      local note
+      for _, m in ipairs(sel.model and settings.model_items(sel.provider) or {}) do
+        note = m.id == sel.model and m.note or note
+      end
+      local model = sel.model or settings.default(sel.provider, "model")
+      rows[#rows + 1] = { " Model      " .. model .. (note and "   " .. note or ""), function(i)
+        pick_value(i, "model", "Model for " .. settings.name(sel.provider), settings.model_items(sel.provider))
       end }
     end
     if settings.selectable(sel.provider, "effort") then
       rows[#rows + 1] = { " Effort     " .. (sel.effort or settings.default(sel.provider, "effort")), function(i)
-        pick_value(i, "effort", "Effort", settings.efforts(sel.provider, sel.model))
+        pick_value(i, "effort", "Effort", settings.effort_items(sel.provider, sel.model))
       end }
     end
     local saved = settings.same(sel, settings.saved())

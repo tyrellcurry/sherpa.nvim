@@ -114,23 +114,50 @@ function M.selectable(name, what)
 end
 
 --- What an adapter offers. What could not be passed on is left out.
+--- @return table[] { id = what is passed on, note = string|nil what is said next to it }
 local function values(name, what, ...)
   local s = spec(name, what)
   local v = s and s.values
   if type(v) == "function" then
     v = v(...)
   end
-  return vim.tbl_filter(M.valid, v or {})
+  local out = {}
+  for _, item in ipairs(v or {}) do
+    item = type(item) == "table" and item or { id = item }
+    if M.valid(item.id) then
+      local note = type(item.note) == "string" and vim.trim((item.note:gsub("%c+", " "))) or ""
+      out[#out + 1] = { id = item.id, note = note ~= "" and note or nil }
+    end
+  end
+  return out
 end
 
---- @return string[] model names, without the default of the CLI and one that is typed
-function M.models(name)
+local function ids(items)
+  return vim.tbl_map(function(item)
+    return item.id
+  end, items)
+end
+
+--- The models to choose from, without the default of the CLI and one that is typed.
+--- @return table[] { id, note }
+function M.model_items(name)
   return values(name, "model", (registry.get(name)))
 end
 
+--- @return string[] the names of those models
+function M.models(name)
+  return ids(M.model_items(name))
+end
+
 --- The efforts that a model takes. Without a model it is the default of the CLI.
-function M.efforts(name, model)
+--- @return table[] { id, note }
+function M.effort_items(name, model)
   return values(name, "effort", model, (registry.get(name)))
+end
+
+--- @return string[]
+function M.efforts(name, model)
+  return ids(M.effort_items(name, model))
 end
 
 --- `sel` with some of it changed. What does not go with the change is the default again.

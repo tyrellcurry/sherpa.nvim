@@ -15,9 +15,9 @@ end
 --- Run `fn` without a saved default, and leave none behind.
 local function clean(fn)
   settings.save(nil)
-  local before = vim.env.CODEX_HOME
+  local before, claude = vim.env.CODEX_HOME, vim.env.CLAUDE_CONFIG_DIR
   local ok, err = xpcall(fn, debug.traceback)
-  vim.env.CODEX_HOME = before
+  vim.env.CODEX_HOME, vim.env.CLAUDE_CONFIG_DIR = before, claude
   settings.save(nil)
   T.ok(ok, err)
 end
@@ -31,6 +31,34 @@ local function codex_home(text)
   end
   vim.env.CODEX_HOME = dir
 end
+
+--- A CLAUDE_CONFIG_DIR with the lists of models that the CLI keeps there, by file name.
+local function claude_home(files)
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir .. "/cache/model-catalog", "p")
+  for name, text in pairs(files) do
+    vim.fn.writefile({ text }, dir .. "/cache/model-catalog/" .. name)
+  end
+  return dir
+end
+
+--- What is in such a file, as far as Sherpa reads it.
+local function catalog(at, models)
+  return vim.json.encode({ version = 2, fetchedAt = at, catalog = { surface = "cc", config = { id = "cc", models = models } } })
+end
+
+local function takes(...)
+  return { type = "effort", effort_options = vim.tbl_map(function(e)
+    return { id = e, name = e:upper() }
+  end, { ... }) }
+end
+
+local ALIASES = { "opus", "sonnet", "haiku", "fable" }
+local ALL = { "low", "medium", "high", "xhigh", "max" }
+local FALLBACK = {
+  "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5",
+  "claude-fable-5-2", "claude-fable-5-1", "claude-haiku-5-5",
+}
 
 local MODELS = vim.json.encode({ models = {
   { slug = "big", visibility = "list", supported_reasoning_levels = { { effort = "low" }, { effort = "high" }, { effort = "xhigh" } } },
@@ -109,6 +137,95 @@ T.test("settings: models and efforts that go together", function()
       codex_home(text or nil)
       T.eq({}, settings.models("codex"), tostring(text))
       T.eq({ "low", "medium", "high" }, settings.efforts("codex", "typed"))
+    end
+  end)
+end)
+
+T.test("settings: the versions of Claude are those that its CLI has listed for the login, then the aliases", function()
+  clean(function()
+    config.setup({})
+    local entry = { id = "claude-opus-9", thinking = takes("low", "max") }
+    vim.env.CLAUDE_CONFIG_DIR = claude_home({
+      ["a-1-cc.json"] = catalog(1, { { id = "claude-old-1" } }),
+      ["b-2-cc.json"] = catalog(2, {
+        entry,
+        { id = "claude-capped-1", thinking = takes("low", "high"), runtime = { effort_levels = ALL } },
+        { id = "claude-runtime-1", runtime = { effort_levels = { "low", "medium" } } },
+        { id = "claude-none-1", thinking = { type = "none" }, runtime = {} },
+        { id = "claude-silent-1" },
+        { id = "--dangerous" }, { id = 5 }, "x",
+      }),
+      ["b-2-cc.badges.json"] = catalog(8, { { id = "claude-badge-1" } }),
+      ["b-2-ccd.json"] = catalog(9, { { id = "claude-desktop-1" } }),
+      ["c-3-cc.json"] = "{",
+    })
+    local ids = { "claude-opus-9", "claude-capped-1", "claude-runtime-1", "claude-none-1", "claude-silent-1" }
+    T.eq(vim.list_extend(vim.list_slice(ids), ALIASES), settings.models("claude"), "the newest list of the CLI")
+    for _, item in ipairs(settings.model_items("claude")) do
+      T.eq(vim.tbl_contains(ALIASES, item.id) and "alias, the CLI picks the version" or nil, item.note, item.id)
+    end
+    for i, want in ipairs({ { "low", "max" }, { "low", "high" }, { "low", "medium" }, {}, ALL }) do
+      T.eq(want, settings.efforts("claude", ids[i]), ids[i])
+    end
+    for _, model in ipairs({ "opus", "typed-1" }) do
+      T.eq(ALL, settings.efforts("claude", model), model)
+    end
+    T.eq(ALL, settings.efforts("claude", nil), "the default of the CLI")
+    local sel = { provider = "claude", model = "claude-opus-9", effort = "max" }
+    T.eq({ provider = "claude", model = "claude-capped-1" }, settings.with(sel, { model = "claude-capped-1" }), "an effort that this login does not have")
+    T.eq({ provider = "claude", model = "opus", effort = "max" }, settings.with(sel, { model = "opus" }))
+
+    -- A provider with another login has the list of that one.
+    local work = claude_home({ ["w-cc.json"] = catalog(1, { { id = "claude-work-1", thinking = takes("low") } }) })
+    config.setup({ providers = { work = { format = "claude", cmd = { "sh" }, env = { CLAUDE_CONFIG_DIR = work } } } })
+    T.eq("claude-work-1", settings.models("work")[1])
+    T.eq({ "low" }, settings.efforts("work", "claude-work-1"))
+    T.eq("claude-opus-9", settings.models("claude")[1])
+    config.setup({})
+  end)
+end)
+
+T.test("settings: without a list of the Claude CLI there are the versions that Sherpa knows", function()
+  clean(function()
+    config.setup({})
+    local want = vim.list_extend(vim.list_slice(FALLBACK), ALIASES)
+    local function check(when)
+      T.eq(want, settings.models("claude"), when)
+      T.eq(ALL, settings.efforts("claude", "claude-opus-5-6"), when)
+    end
+    vim.env.CLAUDE_CONFIG_DIR = vim.fn.tempname()
+    check("no directory")
+    for _, text in ipairs({
+      "", "{", "[]", "5", "null", '"x"', '{"catalog":5}', '{"catalog":{"config":[]}}', '{"catalog":{"config":{"models":5}}}',
+      '{"fetchedAt":{},"catalog":{"config":{"models":[1,null,{"id":"-x"}]}}}', catalog(1, {}),
+    }) do
+      vim.env.CLAUDE_CONFIG_DIR = claude_home({ ["a-cc.json"] = text })
+      check(text)
+    end
+    -- In the home directory if nothing says otherwise.
+    local home = vim.env.HOME
+    vim.env.HOME = vim.fn.tempname()
+    vim.fn.mkdir(vim.env.HOME, "p")
+    vim.uv.fs_rename(claude_home({ ["a-cc.json"] = catalog(1, { { id = "claude-home-1" } }) }), vim.env.HOME .. "/.claude")
+    vim.env.CLAUDE_CONFIG_DIR = nil
+    local ok, first = pcall(function()
+      return settings.models("claude")[1]
+    end)
+    vim.env.HOME = home
+    T.eq({ true, "claude-home-1" }, { ok, first })
+  end)
+end)
+
+T.test("settings: a version is passed on as it is, and a saved alias or ID stays what it was", function()
+  clean(function()
+    config.setup({})
+    local base = table.concat(registry.get("claude").cmd, " ")
+    for _, model in ipairs({ "claude-opus-5-6", "opus", "claude-opus-4-1", "my-own-id" }) do
+      T.ok(settings.save({ provider = "claude", model = model, effort = "high" }))
+      local before = H.read(settings.path())
+      T.eq({ provider = "claude", model = model, effort = "high" }, settings.resolve(), model)
+      T.eq(base .. " --model " .. model .. " --effort high", command(settings.resolve()))
+      T.eq(before, H.read(settings.path()), "and the file is not written again")
     end
   end)
 end)

@@ -290,6 +290,45 @@ T.test("configure: a change while the agent works counts from the next turn on, 
   end)
 end)
 
+T.test("configure: a version of Claude is pinned in the list, saved, and what new sessions pass to the CLI", function()
+  tui.with(CHILD, 120, 40, function(t)
+    start(t)
+    press(t, " scj<CR>")
+    T.eq({
+      " ● CLI default",
+      "   claude-opus-5-6",
+      "   claude-opus-5-5",
+      "   claude-sonnet-5-6",
+      "   claude-sonnet-5-5",
+      "   claude-fable-5-2",
+      "   claude-fable-5-1",
+      "   claude-haiku-5-5",
+      "   opus     alias, the CLI picks the version",
+      "   sonnet   alias, the CLI picks the version",
+      "   haiku    alias, the CLI picks the version",
+      "   fable    alias, the CLI picks the version",
+      "   Other model ID…",
+    }, dialog(t))
+    status(t, "opus     alias, the CLI picks the version")
+    press(t, "j<CR>", "j<CR>", "jjj<CR>")
+    T.eq({ " Model      claude-opus-5-6", " Effort     high" }, vim.list_slice(dialog(t), 2, 3))
+    press(t, "j<CR>") -- Set as default
+    esc(t)
+    status(t, "Overview ─ Claude Code · claude-opus-5-6 · high")
+    t.keys(":Sherpa exit keep<CR>")
+    start(t, "Fix add")
+    T.eq("claude -p --model claude-opus-5-6 --effort high", started(t, 1))
+    -- An alias is passed on as the alias that it is.
+    press(t, " scj<CR>", ("j"):rep(7) .. "<CR>")
+    esc(t)
+    status(t, "next turn: Claude Code · opus · high")
+    t.keys(" sx")
+    status(t, "no plan yet")
+    t.keys(" ssiagain<CR>")
+    T.eq("claude -p --model opus --effort high", started(t, 2))
+  end)
+end)
+
 T.test("configure: the keys are only there in a session, and never taken from the user", function()
   local MAP = "return { vim.fn.maparg('<leader>sc', 'n', false, true).desc or '', vim.fn.maparg('<leader>sx', 'n', false, true).desc or '', RAN or 0 }"
   tui.with(CHILD, 120, 40, function(t)
@@ -354,7 +393,7 @@ T.test("configure: however the dialog is left, the choice counts and the focus i
     t.keys("<CR>")
     t.keys(":Sherpa activity<CR>")
     left("chat", "medium", "to Chat, from the list of efforts")
-    press(t, " scj<CR>", "jjjj<CR>", "<CR>", "jjjjj<CR>")
+    press(t, " scj<CR>", ("j"):rep(11) .. "<CR>", "<CR>", ("j"):rep(12) .. "<CR>")
     T.eq({ "" }, dialog(t), "the ID of a model")
     t.keys("<Esc>:Sherpa start<CR>")
     left("message", "medium", "to the Message box, from the ID")
@@ -367,7 +406,7 @@ T.test("configure: however the dialog is left, the choice counts and the focus i
       return t.lua("return vim.api.nvim_get_mode().mode") == "i"
     end, "the ID of a model")
     press(t, "<CR>")
-    T.eq({ " Model      fable", " Effort     high", " [ ] Set as default" }, vim.list_slice(dialog(t), 2, 4))
+    T.eq({ " Model      fable   alias, the CLI picks the version", " Effort     high", " [ ] Set as default" }, vim.list_slice(dialog(t), 2, 4))
     press(t, "j<CR>", "k<CR>")
     esc(t)
     T.eq({ "message", "new", "a draft", "medium" }, t.lua("return { PANE(), S().state, C.text(), S().agent.effort }"))
