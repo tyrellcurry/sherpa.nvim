@@ -2,7 +2,7 @@ local M = {}
 
 M.defaults = {
   -- Name of the entry in `providers` used to talk to the agent, and which model and effort it
-  -- uses. Without them the CLI decides. All three can be chosen before the first message too.
+  -- uses. Without them the CLI decides. All three can be changed in a session too.
   provider = "claude",
   model = nil,
   effort = nil,

@@ -31,13 +31,13 @@ T.test("keys: the defaults, and only the one that starts is there without a sess
   H.script({ plan = { H.plan } }, ON)
   T.eq({ "n  ss start" }, ours())
   sherpa.start()
-  local all = { "n  sa accept", "n  sq exit", "n  ss start" }
+  local all = { "n  sa accept", "n  sc settings", "n  sq exit", "n  ss start" }
   T.eq(all, ours())
   H.session():send("fix calc")
-  T.eq({ "n  sa accept", "n  sc cancel", "n  sq exit", "n  ss start" }, ours(), "one more while the agent works")
+  T.eq({ "n  sa accept", "n  sc settings", "n  sq exit", "n  ss start", "n  sx cancel" }, ours(), "one more while the agent works")
   H.idle()
   T.wait(function()
-    return #ours() == 3
+    return #ours() == 4
   end, "it to go when the agent is done")
   T.eq(all, ours())
   sherpa.exit("keep")

@@ -38,7 +38,7 @@ T.test("tui: loading, a long plan, scrolling and focus on a real screen", functi
     end)
     t.see("the plan, with the commands and Status below it", function(rows)
       return find(rows, "○ 0. Plan, waiting for your approval")
-        and rows[last - 3] == "<leader>sa accept the plan | <leader>ss Focus chat" and rows[last - 2] == "<leader>sq exit" and rows[last - 1] == ""
+        and rows[last - 3] == "<leader>sa accept the plan | <leader>ss Focus chat" and rows[last - 2] == "<leader>sc Configure | <leader>sq exit" and rows[last - 1] == ""
         and not find(rows, "Commands")
         and rows[last]:find("^─ Status  ■ waiting for you: review the plan ──")
         and not find(rows, "||||")

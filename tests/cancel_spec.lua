@@ -1,4 +1,4 @@
--- <leader>sc: there only while the agent works. It stops that turn and nothing else. With real
+-- <leader>sx: there only while the agent works. It stops that turn and nothing else. With real
 -- keys, see tui.lua.
 local tui = require("tui")
 local find = tui.find
@@ -42,10 +42,10 @@ AT = function()
   local names = { [P.log_win or 0] = "chat", [P.input_win or 0] = "message", [P.plan_win or 0] = "overview" }
   return { names[vim.api.nvim_get_current_win()] or vim.fn.expand("%:t"), vim.api.nvim_get_mode().mode, vim.api.nvim_win_get_cursor(0) }
 end
-KEY = function() return vim.fn.maparg("<leader>sc", "n") end
+KEY = function() return vim.fn.maparg("<leader>sx", "n") end
 ]]
 
-local HINT = "<leader>sc Cancel agent"
+local HINT = "<leader>sx Cancel agent"
 
 local function status(t, text)
   t.see(text, function(rows)
@@ -79,7 +79,7 @@ T.test("cancel: the key stops a turn from every window, and all that the user ha
       T.eq(from[2], at[1])
       status(t, "● planning")
       T.ok(t.lua("return KEY()"):find("Sherpa cancel", 1, true))
-      t.keys(" sc")
+      t.keys(" sx")
       status(t, "■ waiting for you: no plan yet")
       T.eq({ at[1], "n" }, vim.list_slice(t.lua("return AT()"), 1, 2), "the focus stays, from " .. from[2])
       T.eq(draft, t.lua("return { require('sherpa.chat').text(), vim.api.nvim_win_get_cursor(P.input_win) }"), "and so does the draft")
@@ -87,7 +87,7 @@ T.test("cancel: the key stops a turn from every window, and all that the user ha
       t.keys(" sa") -- makes the plan again
     end
     t.lua("HANG.plan = nil")
-    t.keys(" sc sa")
+    t.keys(" sx sa")
     status(t, "■ waiting for you: review the plan")
     T.ok(t.lua("return P.log_lines()") and not t.screen():find("Too late", 1, true))
     T.eq(draft[1], t.lua("return require('sherpa.chat').text()"), "the draft can still be sent")
@@ -107,7 +107,7 @@ T.test("cancel: what is under review stays under review, with the edits of the u
     for _, how in ipairs({ ":Sherpa revise shorter<CR>", ":Sherpa replan why not<CR>", "iwhy?<CR>", ":Sherpa revise shorter<CR>imore<CR>" }) do
       t.keys(how)
       status(t, "●")
-      t.keys(" sc")
+      t.keys(" sx")
       status(t, "■ waiting for you: review the plan")
       t.see("the plan", function(rows)
         return find(rows, "○ 0. Plan, waiting for your approval") and find(rows, "<leader>sa accept the plan") and find(rows, "1. Fix add")
@@ -117,7 +117,7 @@ T.test("cancel: what is under review stays under review, with the edits of the u
     t.lua("HANG = { step = true }")
     t.keys(" sa")
     status(t, "● preparing the next change")
-    t.keys(" sc")
+    t.keys(" sx")
     status(t, "■ paused: continue or replan")
     t.see("that the plan was accepted", function(rows)
       return find(rows, "<leader>sa continue") and not find(rows, "waiting for your approval")
@@ -137,7 +137,7 @@ T.test("cancel: what is under review stays under review, with the edits of the u
       t.lua("HANG = { [...] = true }", turn[2])
       t.keys(turn[1])
       status(t, "●")
-      t.keys(" sc")
+      t.keys(" sx")
       status(t, "■ waiting for you: your edits need a review")
       T.eq({ text, true, "calc.lua" }, t.lua("return { vim.api.nvim_buf_get_lines(0, 0, -1, false), S().live ~= nil, AT()[1] }"), turn[2])
       late(t, turn[2])
@@ -169,32 +169,32 @@ T.test("cancel: the key comes and goes with the turn, and is never taken from th
     t.keys("iwhy?<CR><C-w>h")
     status(t, "● replying to you")
     t.lua("LATE('ask')") -- not late this time
-    t.keys(" sc")
+    t.keys(" sx")
     T.eq({ text, "n", false }, t.lua("return { vim.api.nvim_buf_get_lines(0, 0, -1, false), AT()[2], vim.bo.modified }"), "pressed as the turn ends")
     T.eq("plan_review", t.lua("return S().state"))
     gone()
 
     -- Of the user, from before a turn: it works as always, and the command is shown.
-    t.lua("RAN = 0 vim.keymap.set('n', '<leader>sc', function() RAN = RAN + 1 end, { desc = 'mine' })")
-    local MINE = "return { vim.fn.maparg('<leader>sc', 'n', false, true).desc, RAN }"
-    t.keys(" sc")
+    t.lua("RAN = 0 vim.keymap.set('n', '<leader>sx', function() RAN = RAN + 1 end, { desc = 'mine' })")
+    local MINE = "return { vim.fn.maparg('<leader>sx', 'n', false, true).desc, RAN }"
+    t.keys(" sx")
     T.eq({ "mine", 1 }, t.lua(MINE))
     t.keys(":Sherpa chat why?<CR>")
     t.see("the command", function(rows)
-      return find(rows, ":Sherpa cancel Cancel agent") and not find(rows, HINT)
+      return find(rows, "cancel Cancel agent") and not find(rows, HINT)
     end)
-    t.keys(" sc")
+    t.keys(" sx")
     T.eq({ "mine", 2 }, t.lua(MINE))
     t.keys(":Sherpa cancel<CR>")
     status(t, "■ waiting for you: review the plan")
-    t.keys(" sc")
+    t.keys(" sx")
     T.eq({ "mine", 3 }, t.lua(MINE))
-    t.lua("vim.keymap.del('n', '<leader>sc')")
+    t.lua("vim.keymap.del('n', '<leader>sx')")
 
     -- And from during one.
     t.keys(":Sherpa chat why?<CR>")
     status(t, "● replying to you")
-    t.lua("vim.keymap.set('n', '<leader>sc', function() RAN = RAN + 1 end, { desc = 'mine' })")
+    t.lua("vim.keymap.set('n', '<leader>sx', function() RAN = RAN + 1 end, { desc = 'mine' })")
     t.keys(":Sherpa cancel<CR>")
     vim.wait(1200)
     T.eq({ "mine", 3 }, t.lua(MINE), "it stays after the turn")

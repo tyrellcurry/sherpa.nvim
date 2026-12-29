@@ -88,7 +88,7 @@ T.test("cli: missing command is reported", function()
   local s = H.session()
   T.eq({ "new", nil }, { s.state, s.busy }, "nothing starts without it")
   T.eq("fix calc", require("sherpa.chat").text(), "and the goal is not lost")
-  T.ok(H.log():find("sherpa-no-such-agent is not on your PATH. Press <Tab> to choose another agent, or install it.", 1, true))
+  T.ok(H.log():find("sherpa-no-such-agent is not on your PATH. Choose another agent with :Sherpa settings, or install it.", 1, true))
 end)
 
 T.test("cli: built-in providers are read-only by construction", function()

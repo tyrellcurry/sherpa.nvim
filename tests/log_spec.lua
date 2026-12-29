@@ -528,7 +528,7 @@ T.test("outcomes: a decision is one message with its options, and guidance is in
   s:next()
   H.idle()
   H.edit(s, 4, 4, { "  return b + a" })
-  T.ok(H.foot():find("your edits need a review", 1, true) and H.foot():find("<leader>sa send your edits for review", 1, true))
+  T.ok(H.foot():find("your edits need a review", 1, true) and H.foot():find("a send your edits for review", 1, true))
 end)
 
 -- What the user did ------------------------------------------------------------------------

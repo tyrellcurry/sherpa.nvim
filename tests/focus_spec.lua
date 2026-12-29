@@ -40,7 +40,7 @@ require("sherpa").setup(OPTS)
 --- The hint is there in every window but the Message box.
 local function hinted(t, yes, from)
   t.see((yes and "the key" or "no key") .. " for the Message box, " .. from, function(rows)
-    return (tui.find(rows, "<leader>ss Focus chat") ~= nil) == yes and tui.find(rows, "<leader>sq exit")
+    return (tui.find(rows, "<leader>ss Focus chat") ~= nil) == yes and tui.find(rows, "<leader>sc Configure") and tui.find(rows, "<leader>sq exit")
   end)
 end
 

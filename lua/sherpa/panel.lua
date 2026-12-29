@@ -302,7 +302,9 @@ function M.paint()
       if buf == M.plan_buf then
         title = "Overview"
         if M.last and M.last.agent then
-          note = trunc(settings.describe(M.last.agent), math.max(1, vim.api.nvim_win_get_width(win) - #title - 7))
+          local s = M.last
+          local later = s.busy and not settings.same(s.busy.agent, s.agent)
+          note = trunc((later and "next turn: " or "") .. settings.describe(s.agent), math.max(1, vim.api.nvim_win_get_width(win) - #title - 7))
           note = "%#" .. group .. "#" .. rule .. "%#SherpaHint# " .. note:gsub("%%", "%%%%") .. " "
         end
       elseif M.unseen then
@@ -1032,39 +1034,31 @@ local BUSY_TEXT = {
 
 --- What can be done right now, the most important first. How to write and send is in the
 --- Message box itself.
---- @return table[] list of { key, label, keep, stem, rest, act }. `keep` says what stays longest
---- when there is no room, and `act` marks what the session waits for.
+--- @return table[] list of { key, label, brief, keep, stem, rest, act }. `brief` is a shorter
+--- label, `keep` says what stays longest when there is no room, and `act` marks what the session
+--- waits for.
 local function hints(s)
   if s.state == "stopped" then
     return {}
   end
   local out = {}
-  local function add(keep, key, label)
-    out[#out + 1] = { keep = keep, key = key, label = label }
-  end
-  local function named(keep, name, label)
+  local function named(keep, name, label, brief)
     local key, stem, rest = keys.label(name)
-    out[#out + 1] = { keep = keep, key = key, label = label, stem = stem, rest = rest, act = keep == 4 }
+    out[#out + 1] = { keep = keep, key = key, label = label, brief = brief, stem = stem, rest = rest, act = keep == 4 }
   end
-  local new = s.state == "new"
   if M.typing == "insert" then
-    if new then
-      add(1, "<Tab>", "agent settings")
-    end
-    add(2, "<Esc>", "Normal mode")
-    return out
+    return { { keep = 1, key = "<Esc>", label = "Normal mode" } }
   end
-  local act = not new and s:action()
+  local act = s.state ~= "new" and s:action()
   if act then
     named(4, "accept", act.label)
   elseif s.busy then
     named(4, "cancel", "Cancel agent")
   end
   if not M.typing then
-    named(3, "start", "Focus chat")
-  elseif new then
-    add(1, "<Tab>", "agent settings")
+    named(3, "start", "Focus chat", "chat")
   end
+  named(1, "settings", "Configure", "setup")
   named(2, "exit", "exit")
   return out
 end
@@ -1169,7 +1163,7 @@ local function detail_lines(s)
   if s.notice then
     out[#out + 1] = { " ! " .. s.notice, "WarningMsg" }
   end
-  local missing = s.state == "new" and settings.missing(s.agent.provider)
+  local missing = s.state ~= "stopped" and settings.missing(s.agent.provider)
   if missing then
     out[#out + 1] = { " ! " .. missing .. " is not on your PATH", "WarningMsg" }
   end
@@ -1255,7 +1249,8 @@ end
 --- @param hs table[] see hints
 --- @param cut integer how many characters of the label of `act` are left
 --- @param room integer|false how wide any other one can be
-local function short(hs, cut, room)
+--- @param brief boolean whether the others have their shorter label
+local function short(hs, cut, room, brief)
   local groups, by = {}, {}
   for _, h in ipairs(hs) do
     local stem = h.stem or h.key
@@ -1268,13 +1263,13 @@ local function short(hs, cut, room)
   local out = {}
   for _, group in ipairs(groups) do
     for i, h in ipairs(group) do
-      local label = h.label
+      local label = brief and h.brief or h.label
       if h.act and cut < vim.fn.strchars(label) then
         label = vim.trim(vim.fn.strcharpart(label, 0, cut)) .. "…"
       end
       local key = #group == 1 and h.key or (i == 1 and h.stem .. ": " or "") .. h.rest
       -- A command says enough on its own.
-      local alone = label == h.rest or (label == "…" and h.stem == ":Sherpa")
+      local alone = label == h.rest or (h.stem == ":Sherpa" and (label == "…" or label == h.brief))
       local text = alone and key or key .. " " .. label
       out[#out + 1] = (h.act or not room) and text or trunc(text, room)
     end
@@ -1287,9 +1282,11 @@ end
 ---   1. as they are
 ---   2. without the blanks around a pipe, as in a terminal of 80 columns
 ---   3. with what the keys share written once, and if need be the main command further down
----   4. like 3, with the end of the label of the main command cut
----   5. like 4, and one that is wider than a row is cut as well
---- Two rows always have room for all of them. In a single one the main command stays longest.
+---   4. like 3, with shorter labels for the others
+---   5. like 4, with the end of the label of the main command cut
+---   6. like 5, and one that is wider than a row is cut as well
+--- Two rows have room for all of them, unless the sidebar is very narrow and commands stand in
+--- for keys that something else has. The main command stays longest.
 local function command_lines(s, width, most)
   local hs = hints(s)
   local function fits(text)
@@ -1322,9 +1319,11 @@ local function command_lines(s, width, most)
     last[#last + 1] = hs[1]
     for _, room in ipairs({ false, width - 2 }) do
       for cut = hs[1].act and vim.fn.strchars(hs[1].label) or 0, 0, -1 do
-        rows = pack(short(hs, cut, room)) or pack(short(last, cut, room))
-        if rows then
-          return rows
+        for _, brief in ipairs({ false, true }) do
+          rows = pack(short(hs, cut, room, brief)) or pack(short(last, cut, room, brief))
+          if rows then
+            return rows
+          end
         end
       end
     end

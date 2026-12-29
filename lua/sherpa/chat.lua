@@ -15,7 +15,6 @@ M.context = nil -- what the message is about, see init.context
 
 local session -- the session the box belongs to
 local at, draft -- the recalled message, and what was typed before it
-local tab -- whether <Tab> is mapped
 
 local function lines()
   if not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
@@ -38,16 +37,19 @@ end
 --- What an empty box says: what a message is for now, and in Normal mode how to write one.
 --- @return string[] rows that fit in `width` cells
 local function placeholder(width)
-  local text = "Your goal"
-  if session and session.state ~= "new" then
-    local _, chat = session:action()
-    text = chat:sub(1, 1):upper() .. chat:sub(2)
+  local text = session and session:invites() or ""
+  local write = panel.typing_mode() == "normal"
+  local both = text .. ". " .. WRITE
+  if write and vim.api.nvim_strwidth(both) <= width then
+    return { both }
   end
-  local rows = { text }
-  if panel.typing_mode() == "normal" then
-    local both = text .. ". " .. WRITE
-    rows = vim.api.nvim_strwidth(both) <= width and { both } or { text, WRITE }
+  local rows = {}
+  for word in text:gmatch("%S+") do
+    local row = rows[#rows] and rows[#rows] .. " " .. word
+    local fits = row and vim.api.nvim_strwidth(row) <= width
+    rows[fits and #rows or #rows + 1] = fits and row or word
   end
+  rows[#rows + 1] = write and WRITE or nil
   return vim.tbl_map(function(row)
     return vim.fn.strcharpart(row, 0, width)
   end, rows)
@@ -67,7 +69,9 @@ local function draw(width, span)
     vim.api.nvim_buf_set_extmark(M.buf, M.ns, 0, 0, {
       virt_text = { { rows[1], "SherpaHint" } },
       virt_text_pos = "overlay",
-      virt_lines = rows[2] and { { { rows[2], "SherpaHint" } } } or nil,
+      virt_lines = vim.tbl_map(function(row)
+        return { { row, "SherpaHint" } }
+      end, vim.list_slice(rows, 2)),
     })
   end
   local out = {}
@@ -123,29 +127,33 @@ local function recall(by)
   set_text(M.sent[at] or draft)
 end
 
-local function open_settings()
+--- Open the agent settings from any window, and come back to it as it was.
+function M.settings()
   local s = session
-  if not s or s.state ~= "new" then
+  if not s or vim.b.sherpa_dialog then
     return
   end
   local win = vim.api.nvim_get_current_win()
   local cursor = vim.api.nvim_win_get_cursor(win)
-  local mode = vim.api.nvim_get_mode().mode
-  vim.cmd.stopinsert()
-  vim.schedule(function()
-    input.settings(s.agent, function(sel)
+  local typing = vim.api.nvim_get_mode().mode:find("^i") ~= nil
+  local function open()
+    input.settings(s.agent, { running = s.state ~= "new" }, function(sel, left)
       s:use(sel)
-    end, function()
-      if s.closed or not vim.api.nvim_win_is_valid(win) then
+      if left or s.closed or not vim.api.nvim_win_is_valid(win) then
         return
       end
       vim.api.nvim_set_current_win(win)
-      if mode:find("^i") then
+      if typing then
         vim.cmd.startinsert({ bang = cursor[2] >= #vim.api.nvim_get_current_line() })
+        pcall(vim.api.nvim_win_set_cursor, win, cursor) -- leaving Insert mode moved it
       end
-      pcall(vim.api.nvim_win_set_cursor, win, cursor)
     end)
-  end)
+  end
+  if not typing then
+    return open()
+  end
+  vim.cmd.stopinsert()
+  vim.schedule(open)
 end
 
 local function make_buf()
@@ -171,8 +179,6 @@ local function make_buf()
   map("i", "<C-n>", function()
     recall(1)
   end, "later message")
-  map({ "n", "i" }, "<Tab>", open_settings, "agent settings, before the first message")
-  tab = true
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, { buffer = buf, callback = panel.fit })
   vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
     buffer = buf,
@@ -191,13 +197,8 @@ function M.start(s)
   panel.use_message({ buf = M.buf, draw = draw })
 end
 
---- The session went on: the empty box says what a message is for now, and <Tab> is an ordinary
---- key once there is nothing to set any more.
+--- The session went on: the empty box says what a message is for now.
 function M.refresh()
-  if tab and session and session.state ~= "new" then
-    tab = false
-    pcall(vim.keymap.del, { "n", "i" }, "<Tab>", { buffer = M.buf })
-  end
   if M.text() == "" then
     panel.fit()
   end
@@ -265,7 +266,7 @@ end
 
 --- Forget everything about the last session. The sidebar is closed before that.
 function M.reset()
-  session, at, draft, tab = nil, nil, nil, nil
+  session, at, draft = nil, nil, nil
   M.context, M.sent = nil, {}
   panel.use_message(nil)
   if M.buf and vim.api.nvim_buf_is_valid(M.buf) then

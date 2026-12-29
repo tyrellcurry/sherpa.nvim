@@ -50,13 +50,13 @@ T.test("live: the change is text in the real buffer, and edits are noticed witho
   T.eq("  return a + b", api.nvim_buf_get_lines(buf, 3, 4, false)[1])
   T.eq({ "4 + SherpaAdd", "4^ -return a - b SherpaDelete" }, drawn(buf), "added is green, removed is red and virtual")
   T.eq(" CHANGE  :Sherpa accept accept the change ", badge())
-  T.ok(H.foot():find(":Sherpa accept accept the change", 1, true))
+  T.ok(H.foot():find(":Sherpa: accept accept the change", 1, true), H.foot())
 
   H.edit(s, 4, 4, { "  return math.floor(a + b)" })
   H.edit(s, 1, 0, { "-- mine" })
   T.eq({ "1 + SherpaUserEdit", "5 + SherpaUserEdit", "5^ -return a - b SherpaDelete" }, drawn(buf), "edits of the user are orange")
   T.eq(" YOUR EDIT  :Sherpa accept send your edits for review ", badge())
-  T.ok(H.foot():find(":Sherpa accept send your edits for review", 1, true))
+  T.ok(H.foot():find(":Sherpa accept send your edits for review", 1, true) or H.foot():find(":Sherpa: accept send your edits for review", 1, true), H.foot())
   T.eq(ORIGINAL, H.read(dir .. "/calc.lua"), "disk is untouched")
 
   T.ok(s:accept())

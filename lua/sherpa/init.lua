@@ -230,6 +230,13 @@ end
 
 M.ask = M.chat
 
+--- Choose the provider, the model and the effort for what the agent does next.
+function M.settings()
+  if need_session() then
+    require("sherpa.chat").settings()
+  end
+end
+
 function M.revise(feedback)
   local s = need_session()
   if not s then
@@ -469,6 +476,7 @@ M.subcommands = {
     M.decide(a.text)
   end,
   cancel = M.cancel,
+  settings = M.settings,
   stop = M.stop,
   ["goto"] = M.goto_change,
   next_chunk = function()

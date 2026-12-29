@@ -167,6 +167,7 @@ function S:request(kind, extra)
     kind = kind,
     extra = extra,
     id = id,
+    agent = self.agent, -- the one that runs, also when another one is chosen meanwhile
     started = vim.uv.now(),
     activity = activity.new(kind),
     origin = nav.snapshot(),
@@ -569,18 +570,23 @@ function S:open(quiet)
     self:log("agent", GREETING)
     local missing = settings.missing(self.agent.provider)
     if missing then
-      self:log("warn", missing .. " is not on your PATH. Install it and log in, or press <Tab> to choose another agent.")
+      self:log("warn", string.format("%s is not on your PATH. Install it and log in, or choose another agent with %s.", missing, keys.label("settings")))
     end
   end
   self:refresh()
 end
 
---- Use another agent. Only before the first message: the whole session has the same one.
+--- Use another agent from the next turn on. Nothing is sent, and a turn that runs goes on with
+--- the agent it was started with.
 function S:use(sel)
-  if self.state == "new" then
-    self.agent = sel
-    self:refresh()
+  if self.closed or settings.same(sel, self.agent) then
+    return
   end
+  self.agent = sel
+  if self.state ~= "new" then
+    self:did("Use " .. settings.describe(sel) .. " from the next turn.")
+  end
+  self:refresh()
 end
 
 --- Whether a message can go out right now. If not, the user is told why.
@@ -590,8 +596,7 @@ function S:can_send()
   end
   local missing = settings.missing(self.agent.provider)
   if missing then
-    local how = self.state == "new" and "Press <Tab> to choose another agent, or install it." or "Install it to go on."
-    return self:warn(missing .. " is not on your PATH. " .. how)
+    return self:warn(string.format("%s is not on your PATH. Choose another agent with %s, or install it.", missing, keys.label("settings")))
   end
   return true
 end
@@ -609,44 +614,67 @@ function S:send(text, context)
   return self:request("plan", { context = context, types = { plan = true, decision = true, answer = true, clarify = true } })
 end
 
---- What comes next: what the accept key does, and what a message is for.
+-- What a message is for, by what the agent does. Anything else it does is work on the change.
+local INVITES = {
+  plan = "Add context or instructions",
+  replan = "Add context or instructions",
+  review = "Ask about the review",
+  final = "Ask about the review",
+}
+
+--- What an empty Message box says.
+function S:invites()
+  if self.state == "new" then
+    return "Your goal"
+  elseif self.busy then
+    return INVITES[self.busy.kind] or "Ask or give direction"
+  elseif self.state == "plan_review" then
+    return "Ask or change plan"
+  elseif self.state == "change_review" then
+    return self:unreviewed() and "Ask about your edits" or "Ask or suggest changes"
+  elseif self.state == "done" then
+    return "Ask a follow-up"
+  elseif self.state == "held" and self.findings then
+    return "Ask about the review"
+  elseif self.state == "held" and not self.plan then
+    return "Add context or instructions"
+  end
+  return "Ask or give direction"
+end
+
+--- What comes next, which is what the accept key does.
 --- @return table|nil act { id, label }
---- @return string chat
 function S:action()
   local function act(id, label)
     return { id = id, label = label }
   end
   if self.busy then
-    return nil, "ask or steer"
+    return nil
   elseif self.confirm then
-    return act("confirm", "confirm: discard the " .. self.confirm), "go on instead"
+    return act("confirm", "confirm: discard the " .. self.confirm)
   elseif self.state == "plan_review" then
     local old = self.before_plan and self.before_plan.proposal
-    return act("plan", old and "accept the plan, drop the open change" or "accept the plan"), "ask or change it"
+    return act("plan", old and "accept the plan, drop the open change" or "accept the plan")
   elseif self.state == "change_review" then
     local p = self.proposal
-    local chat_about = "ask or change it"
     if p.changed_on_disk then
-      return act("rebase", "fit the change to the new file"), chat_about
+      return act("rebase", "fit the change to the new file")
     elseif not self.live then
-      return act("place", "put the change back in the file"), chat_about
+      return act("place", "put the change back in the file")
     elseif util.lines_equal(p.new_lines, p.base_lines) then
-      return act("drop", "discard it, nothing is left to apply"), chat_about
+      return act("drop", "discard it, nothing is left to apply")
     elseif not p.seen then
-      return act("show", "show the change"), chat_about
+      return act("show", "show the change")
     elseif self:unreviewed() then
-      return act("review", "send your edits for review"), chat_about
+      return act("review", "send your edits for review")
     end
-    return act("change", p.user_edited and "accept your version" or "accept the change"), chat_about
+    return act("change", p.user_edited and "accept your version" or "accept the change")
   elseif self.state == "decision" then
-    return act("decide", "answer the decision"), "ask about it"
+    return act("decide", "answer the decision")
   elseif self.state == "held" then
     local label = self.findings and "fix the issues" or not self.plan and "make the plan" or "continue"
-    return act("next", label), self.plan and "ask or change the plan" or "ask or say more"
-  elseif self.state == "done" then
-    return nil, "ask, or add to the plan"
+    return act("next", label)
   end
-  return nil, "ask"
 end
 
 --- Do what action() says for the plan or the change under review.

@@ -195,7 +195,9 @@ local function closer(win)
 end
 
 --- Free text prompt. <CR> submits, <C-j> inserts a newline, <Esc> or q in normal mode cancels.
---- @param opts table { title, allow_empty, height, footer, on_cancel }
+--- @param opts table { title, allow_empty, height, footer, on_cancel }. With on_cancel(left) the
+--- prompt also closes when the user goes to another window, and `left` is true then. An empty
+--- text cancels it too, and what comes next is opened at once, see menu().
 function M.text(opts, on_submit)
   local buf, win = open_float({ "" }, {
     title = opts.title,
@@ -205,16 +207,27 @@ function M.text(opts, on_submit)
   M.no_completion(buf)
   vim.bo[buf].filetype = "sherpa_prompt"
   local close = closer(win)
-  local function cancel()
+  local over = false
+  local function cancel(left)
+    if over then
+      return
+    end
+    over = true
     close()
     if opts.on_cancel then
-      vim.schedule(opts.on_cancel)
+      opts.on_cancel(left)
     end
   end
   local function submit()
     local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
+    if text == "" and opts.on_cancel then
+      return cancel()
+    end
+    over = true
     close()
-    if text ~= "" or opts.allow_empty then
+    if opts.on_cancel then
+      on_submit(text)
+    elseif text ~= "" or opts.allow_empty then
       vim.schedule(function()
         on_submit(text)
       end)
@@ -227,6 +240,15 @@ function M.text(opts, on_submit)
   map({ "n", "i" }, "<C-s>", submit)
   map("n", "<Esc>", cancel)
   map("n", "q", cancel)
+  if opts.on_cancel then
+    vim.api.nvim_create_autocmd("WinLeave", {
+      buffer = buf,
+      once = true,
+      callback = vim.schedule_wrap(function()
+        cancel(true)
+      end),
+    })
+  end
   vim.cmd.startinsert()
   return buf, win
 end
@@ -346,9 +368,12 @@ end
 
 --- A dialog in which only some rows can be selected, and nothing else can be moved to.
 --- @param lines string[] a line that starts with "!" is a warning
---- @param opts table { title, footer, hang, first = the first of those rows, count, at }
+--- @param opts table { title, footer, hang, first = the first of those rows, count, at, at_once }.
+--- With at_once a key that was typed ahead is for the dialog that comes next, and not for the
+--- window below: in the Message box a <CR> would send the draft.
 --- @param on_pick fun(at: integer) runs after the dialog is closed
---- @param on_close fun()|nil runs after it was closed in any other way
+--- @param on_close fun(left: boolean|nil)|nil runs after it was closed in any other way. `left`
+--- is true when the user went to another window.
 local function menu(lines, opts, on_pick, on_close)
   local buf, win = open_float(lines, opts)
   for i, l in ipairs(lines) do
@@ -373,7 +398,9 @@ local function menu(lines, opts, on_pick, on_close)
     if not over then
       over = true
       close()
-      if fn then
+      if fn and opts.at_once then
+        fn(...)
+      elseif fn then
         local args = { ... }
         vim.schedule(function()
           fn(unpack(args))
@@ -408,7 +435,7 @@ local function menu(lines, opts, on_pick, on_close)
     buffer = buf,
     once = true,
     callback = vim.schedule_wrap(function()
-      finish(on_close)
+      finish(on_close, true)
     end),
   })
   return buf, win
@@ -494,24 +521,32 @@ local function pick(title, items, current, on_pick, on_back)
     first = 1,
     count = #items,
     at = at,
+    at_once = true,
   }, function(i)
     on_pick(items[i])
   end, on_back)
 end
 
---- Pick the provider, the model and the effort. What is chosen counts at once.
+--- Pick the provider, the model and the effort. The choice counts when the dialog is closed, so
+--- that a turn that starts by itself meanwhile does not run with half of it.
 --- @param sel table the selection, see settings.lua. It is not changed.
---- @param on_change fun(sel: table)
---- @param on_close fun()
-function M.settings(sel, on_change, on_close)
+--- @param opts table { running = whether the session has its goal already }
+--- @param on_close fun(sel: table, left: boolean|nil) `left` is true when the user went to
+--- another window instead of closing the dialog
+function M.settings(sel, opts, on_close)
   local main
+  local function done(left)
+    on_close(sel, left)
+  end
   local function change(at, by)
     sel = settings.with(sel, by)
-    on_change(sel)
     main(at)
   end
   local function back(at)
-    return function()
+    return function(left)
+      if left then
+        return done(left)
+      end
       main(at)
     end
   end
@@ -589,6 +624,9 @@ function M.settings(sel, on_change, on_close)
       lines[#lines + 1] = string.format("! %s is not on your PATH. Install it and log in, or choose another provider.", missing)
       lines[#lines + 1] = ""
     end
+    if opts.running then
+      lines[#lines + 1] = "The next turn uses this. Nothing is sent now, and work that is running goes on as it is."
+    end
     lines[#lines + 1] = saved and "New sessions in every project start with this."
       or "This is for this session only. Set it as default to start every session in every project with it."
     menu(lines, {
@@ -597,9 +635,10 @@ function M.settings(sel, on_change, on_close)
       first = 1,
       count = #rows,
       at = math.min(at, #rows),
+      at_once = true,
     }, function(i)
       rows[i][2](i)
-    end, on_close)
+    end, done)
   end
   main(1)
 end
