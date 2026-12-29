@@ -40,7 +40,7 @@ require("sherpa").setup(OPTS)
 --- The hint is there in every window but the Message box.
 local function hinted(t, yes, from)
   t.see((yes and "the key" or "no key") .. " for the Message box, " .. from, function(rows)
-    return (tui.find(rows, "ss Focus chat") ~= nil) == yes and tui.find(rows, "sc Configure") and tui.find(rows, "sq Exit")
+    return (tui.find(rows, "ss Focus chat") ~= nil) == yes and tui.find(rows, "sh Hide") and tui.find(rows, "sc Configure") and tui.find(rows, "sq Exit")
   end)
 end
 
@@ -242,4 +242,43 @@ T.test("focus: a plugin manager that loads Sherpa on the start key, with a selec
       return tui.find(rows, "╭─ Message - Line 4 ──")
     end)
   end)
+end)
+
+T.test("focus: the key that hides the sidebar is with the commands in every state, also when the user mapped it", function()
+  local OWN = "vim.g.mapleader = ' ' vim.keymap.set({ 'n', 'x' }, '<leader>sh', '<Cmd>Sherpa panel<CR>', { desc = 'mine' })\n"
+  for _, size in ipairs({ { 120, 36 }, { 80, 24 } }) do
+    tui.with(OWN .. PLAIN, size[1], size[2], function(t)
+      --- It is there, Status is at the bottom, and it does what it says.
+      local function works(when, status)
+        t.see("the key, " .. when, function(rows)
+          local at, last = tui.find(rows, "sh Hide"), tui.find(rows, "Status  " .. status)
+          return at and last and at < last and tui.find(rows, "<leader>") and tui.find(rows, "sq Exit")
+        end)
+        t.keys(" sh")
+        T.eq(false, t.lua("return require('sherpa.panel').is_open()"), when)
+        t.keys(" sh")
+        t.see("the sidebar again, " .. when, function(rows)
+          return tui.find(rows, "sh Hide")
+        end)
+      end
+      t.keys(" ss")
+      t.see("only the key for Normal mode", function(rows)
+        return tui.find(rows, "<Esc> Normal mode") and not tui.find(rows, "sh Hide")
+      end)
+      t.keys("<Esc>")
+      works("in a new session, in the Message box", "■")
+      t.keys(" ssiFix add<CR>")
+      t.see("the plan", function(rows)
+        return tui.find(rows, "sa Accept plan")
+      end)
+      works("with a plan to review", "■")
+      t.keys(" ssiwhy?<CR>")
+      t.see("the work", function(rows)
+        return tui.find(rows, "sx Cancel agent | sh Hide")
+      end)
+      t.keys("<C-w>h")
+      works("while the agent works", "●")
+      T.eq("mine", t.lua("return vim.fn.maparg('<leader>sh', 'n', false, true).desc"))
+    end)
+  end
 end)

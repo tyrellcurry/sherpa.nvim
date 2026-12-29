@@ -66,7 +66,8 @@ local SHARE = 0.4 -- of the height of the sidebar, for the Overview
 -- The title, two rows of tasks, three of commands and Status.
 local MIN_ROWS = 7
 local GAP_ROWS = 9 -- from this height on it also has a blank row under the title
-local COMMAND_ROWS = 3 -- at most: <leader>, and two rows of keys
+local COMMAND_ROWS = 3 -- <leader>, and two rows of keys
+local MOST_COMMAND_ROWS = 6 -- in a narrow sidebar, when the tasks can spare them
 -- The Message box: its rows of text, and what is left of them for a long message. The border
 -- has a blank column outside and inside of it, on both sides.
 local BOX_ROWS, BOX_MAX = 3, 8
@@ -1237,6 +1238,7 @@ local function hints(s)
   if not M.typing then
     named(3, "start", "Focus chat", "Chat")
   end
+  named(0, "panel", "Hide")
   named(1, "settings", "Configure", "Setup")
   named(2, "exit", "Exit")
   return out
@@ -1433,17 +1435,34 @@ local function decision_lines(s, width)
   return out
 end
 
---- The commands that apply, in at most `most` rows: two columns with a pipe between them, under
+-- How the commands can be laid out, the best first. Three columns are for five commands, so that
+-- they take two rows as well. `alone`: the commands that stand in for a key that something else
+-- has are without their label, "others" except the one that comes next. `brief`: shorter labels,
+-- "all" also for the one that comes next.
+local LAYOUTS = {
+  { columns = 3, pipe = " | " },
+  { columns = 3, pipe = " | ", alone = "others" },
+  { columns = 3, pipe = " | ", alone = "others", brief = true },
+  { columns = 2, pipe = " | " },
+  { columns = 2, pipe = " | ", alone = "others" },
+  { columns = 3, pipe = " | ", alone = "all" },
+  { columns = 3, pipe = " | ", alone = "all", brief = true },
+  { columns = 2, pipe = " | ", alone = "all" },
+  { columns = 2, pipe = " | ", alone = "all", brief = true },
+  { columns = 2, pipe = "|", alone = "all" },
+  { columns = 2, pipe = "|", alone = "all", brief = true },
+  { columns = 3, pipe = "|", alone = "all", brief = true },
+  { columns = 2, pipe = " | ", alone = "all", brief = "all" },
+  { columns = 3, pipe = " | ", alone = "all", brief = "all" },
+  { columns = 3, pipe = "|", alone = "all", brief = "all" },
+  { columns = 2, pipe = "|", alone = "all", brief = "all" },
+  { columns = 1, alone = "all", brief = true },
+}
+
+--- The commands that apply, in at most `most` rows: columns with aligned pipes between them, under
 --- a row with the <leader> that the keys begin with. A command is never wrapped or cut, unless
---- the sidebar is too narrow for a single one. The first of these that has room is used:
----   1. as they are
----   2. without a label for the commands that stand in for a key that something else has, the
----      one that comes next last
----   3. with shorter labels, without the blanks around the pipe, or both. The label of the one
----      that comes next is the last to get shorter
----   4. in one column
---- What matters least goes when there is still no room. Without a row for <leader> the keys
---- are written in full.
+--- the sidebar is too narrow for a single one. The first of LAYOUTS that has room is used. What
+--- matters least goes when none has. Without a row for <leader> the keys are written in full.
 local function command_lines(s, width, most)
   local hs = hints(s)
   local has_leader = vim.iter(hs):any(function(h)
@@ -1462,16 +1481,27 @@ local function command_lines(s, width, most)
     local cells = vim.tbl_map(function(h)
       return cell(h, header, how)
     end, hs)
-    local column = 0
-    local columns = how.pipe and 2 or 1
-    for i = 1, #cells - 1, columns do
-      column = math.max(column, vim.api.nvim_strwidth(cells[i]))
+    local columns = how.columns
+    local widths = {}
+    for i, text in ipairs(cells) do
+      if i % columns ~= 0 and cells[i + 1] then -- something is next to it
+        local column = i % columns
+        widths[column] = math.max(widths[column] or 0, vim.api.nvim_strwidth(text))
+      end
+    end
+    for i, h in ipairs(hs) do
+      -- A label is only shorter where that makes the column narrower.
+      local whole = cell(h, header, { alone = how.alone })
+      if vim.api.nvim_strwidth(whole) <= (widths[i % columns] or 0) then
+        cells[i] = whole
+      end
     end
     local rows = { header and " <leader>" or nil }
     for i = 1, #cells, columns do
       local row = " " .. cells[i]
-      if columns == 2 and cells[i + 1] then
-        row = row .. string.rep(" ", column - vim.api.nvim_strwidth(cells[i])) .. how.pipe .. cells[i + 1]
+      for j = i + 1, math.min(i + columns - 1, #cells) do
+        local pad = widths[j - i] - vim.api.nvim_strwidth(cells[j - 1])
+        row = row .. string.rep(" ", pad) .. how.pipe .. cells[j]
       end
       if vim.api.nvim_strwidth(row) >= width then
         return nil
@@ -1481,17 +1511,9 @@ local function command_lines(s, width, most)
     return #rows <= most and rows or nil
   end
   local function best()
-    for _, how in ipairs({
-      { pipe = " | " },
-      { pipe = " | ", alone = "others" },
-      { pipe = " | ", alone = "all" },
-      { pipe = " | ", alone = "all", brief = true },
-      { pipe = "|", alone = "all" },
-      { pipe = "|", alone = "all", brief = true },
-      { pipe = " | ", alone = "all", brief = "all" },
-      { alone = "all", brief = true }, -- one column
-    }) do
-      local rows = lay_out(has_leader and most > 1, how)
+    for _, how in ipairs(LAYOUTS) do
+      -- Four commands are two rows with two columns already.
+      local rows = (how.columns < 3 or #hs > 4) and lay_out(has_leader and most > 1, how)
       if rows then
         return rows
       end
@@ -1538,8 +1560,10 @@ end
 local function compose(s, width, rows)
   local status, below = status_rows(s, width, rows)
   local spare = rows - #status
-  local commands = command_lines(s, width, math.max(1, math.min(COMMAND_ROWS, spare - 1)))
   local details = detail_lines(s)
+  -- More rows than usual only when the title, two tasks and the blank row under them stay.
+  local most = math.max(1, math.min(COMMAND_ROWS, spare - 1), math.min(MOST_COMMAND_ROWS, spare - #details - 4))
+  local commands = command_lines(s, width, most)
   while #details > 0 and spare - #commands <= #details do
     details[#details] = nil
   end

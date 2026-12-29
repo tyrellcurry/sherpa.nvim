@@ -418,13 +418,15 @@ A full height split on the right made of three ordinary windows. From the top:
     Overview            the lower 40 percent, whatever is in it:
       Planned Tasks     the whole scope as short numbered tasks
       the commands      the keys that apply right now and what they do, in
-                        two columns right above Status:
-                            <leader>
-                            sa Accept change | ss Focus chat
-                            sc Configure     | sq Exit
+                        columns right above Status:
+                          <leader>
+                          sa Accept change | ss Focus chat | sh Hide
+                          sc Configure     | sq Exit
                         "ss Focus chat" is there unless the cursor is in the
                         Message box, and "sx Cancel agent" only while the
-                        agent works. A narrow sidebar has shorter names. For
+                        agent works. A narrow sidebar has shorter names and
+                        fewer columns. When it is short as well, "sh Hide"
+                        is the first to go. The key still works then. For
                         a key that something else has, the command is there
                         instead, such as ":Sherpa accept".
       Status            the live state, always at the bottom, in a rule
