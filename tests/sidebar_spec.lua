@@ -593,6 +593,65 @@ T.test("sidebar: a terminal of 80x24 shows the current task and the next one", f
   T.eq({ " Planned Tasks  step 2 of 3", " ▶ 2. Document add", " ○ 3. Final Review" }, panel.plan_lines())
 end)
 
+T.test("sidebar: how the code wraps does not shorten the rows of the Overview", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  vim.g.mapleader = " "
+  vim.o.columns = 200
+  H.script({ plan = { H.plan }, step = { H.fix } }, { mappings = { prefix = "<leader>s" } })
+  sherpa.start("fix calc")
+  local s = H.idle()
+  s.plan.steps[2].title = "Document add and everything that goes with it"
+  -- A window next to the sidebar would change its width, so the one with the code floats.
+  local code = api.nvim_open_win(api.nvim_get_current_buf(), true, { relative = "editor", row = 1, col = 1, width = 60, height = 5 })
+  local wins = { code = code, message = panel.input_win, overview = panel.plan_win }
+
+  --- What the Overview shows at every width, with `columns` for the code.
+  local function shown(columns)
+    local out = {}
+    api.nvim_win_set_config(code, { width = columns })
+    for _, width in ipairs({ 24, 28, 34, 36, 40, 56 }) do
+      resize(width)
+      for name, win in pairs(wins) do
+        api.nvim_set_current_win(win)
+        s:refresh()
+        T.eq({ columns, width }, { api.nvim_win_get_width(code), api.nvim_win_get_width(panel.plan_win) }, "the widths")
+        out[name .. " " .. width] = { panel.foot_lines(), panel.plan_lines() }
+        for _, row in ipairs(vim.list_extend(panel.foot_lines(), panel.plan_lines())) do
+          T.ok(api.nvim_strwidth(row) <= width, "it fits in " .. width .. ": " .. row)
+        end
+      end
+    end
+    return out
+  end
+  local function wrapping(on)
+    for _, win in pairs(wins) do
+      vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent, vim.wo[win].showbreak = on, on, on, on and "↪ " or ""
+    end
+  end
+  local function check(action)
+    wrapping(false)
+    local want = shown(100)
+    local function has(at, row)
+      T.ok(vim.tbl_contains(vim.list_extend(vim.deepcopy(want[at][1]), want[at][2]), row), row .. ", in " .. at .. ": " .. vim.inspect(want[at]))
+    end
+    has("code 40", " sa " .. action .. " | ss Chat | sh Hide")
+    has("code 56", " sa " .. action .. " | ss Focus chat | sh Hide")
+    has("code 24", " Status  ■ review th…") -- what has no room is still cut
+    has("code 24", " ○ 2. Document add and…")
+    wrapping(true)
+    for _, columns in ipairs({ 100, 39, 25, 12 }) do
+      for at, rows in pairs(shown(columns)) do
+        T.eq(want[at], rows, action .. ", in " .. at .. ", with " .. columns .. " columns for the code")
+      end
+    end
+  end
+  check("Accept plan")
+  s:accept()
+  H.idle()
+  check("Accept change")
+end)
+
 T.test("sidebar: the pinned rows go where the Overview goes", function()
   H.fixture()
   vim.cmd.edit("calc.lua")

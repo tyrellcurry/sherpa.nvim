@@ -295,8 +295,15 @@ local function glyphs(focused)
   return focused and "━" or "─", focused and "┃" or " "
 end
 
+--- How many cells `text` takes in a row. strdisplaywidth() also counts what 'linebreak',
+--- 'breakindent' and 'showbreak' add where the current window would wrap it, and that window is
+--- not the one the text is for. So it is only asked about a <Tab>.
+local function cells_of(text)
+  return text:find("\t", 1, true) and vim.fn.strdisplaywidth(text) or vim.api.nvim_strwidth(text)
+end
+
 local function trunc(text, width)
-  if vim.fn.strdisplaywidth(text) <= width then
+  if cells_of(text) <= width then
     return text
   end
   return vim.fn.strcharpart(text, 0, math.max(1, width - 1)) .. "…"
@@ -1330,7 +1337,7 @@ local function status_rows(s, width, rows)
   local label = " Status  "
   local text, group = M.status(s)
   local room = width - #label - 2 -- a blank and some of the rule
-  if vim.fn.strdisplaywidth(text) > room then
+  if cells_of(text) > room then
     text = text:gsub("waiting for you: ", "")
     -- The time is the last thing to go.
     local time = text:match(" %(%d+s%)$") or ""
@@ -1368,7 +1375,7 @@ local function flow(lead, text, width, group, hang)
   local out, line = {}, lead
   local blank = hang or string.rep(" ", vim.fn.strdisplaywidth(lead))
   for word in text:gmatch("%S+") do
-    if line ~= lead and line ~= blank and vim.fn.strdisplaywidth(line .. " " .. word) > width then
+    if line ~= lead and line ~= blank and cells_of(line .. " " .. word) > width then
       out[#out + 1] = { line, group }
       line = blank
     end
