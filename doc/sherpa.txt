@@ -11,7 +11,8 @@ walkthrough.
 
     <leader>ss  start, then go to the Message box
     <leader>sa  go on: accept, review, answer
-    <leader>sc  cancel, while the agent works
+    <leader>sc  configure: provider, model and effort
+    <leader>sx  cancel, while the agent works
     <leader>sq  exit
 
 Coming from an earlier version: |sherpa-migration|.
@@ -93,6 +94,8 @@ COMMANDS                                                    *sherpa-commands*
                          ignored. The session, your draft, and the plan or the
                          change under review with your edits stay as they are.
                          <leader>sa then goes on from there.
+:Sherpa settings         Choose the provider, the model and the effort, at any
+                         time in a session, see |sherpa-settings|.
 :Sherpa activity         Move into Chat, or back to the code when you are
                          already in it.
 :Sherpa panel            Show or hide the sidebar.
@@ -119,13 +122,15 @@ With the default prefix `<leader>s`:
 
     <leader>ss  start a session, or go to the Message box of the open one
     <leader>sa  accept, see |:Sherpa|
-    <leader>sc  cancel what the agent is doing
+    <leader>sc  configure the agent, see |sherpa-settings|
+    <leader>sx  cancel what the agent is doing
     <leader>sq  exit, after a dialog
 
-setup() maps only <leader>ss. <leader>sa and <leader>sq are there while a
-session is open, and <leader>sc only while the agent works. It is taken away
-one second after the turn, so that a late press does not change your text. The
-other commands have no default key; map them yourself if you want one: >lua
+setup() maps only <leader>ss. <leader>sa, <leader>sc and <leader>sq are there
+while a session is open, and <leader>sx only while the agent works. It is
+taken away one second after the turn, so that a late press does not change
+your text. The other commands have no default key; map them yourself if you
+want one: >lua
     vim.keymap.set("n", "]s", "<Cmd>Sherpa next_chunk<CR>")
 <
 Keys that you have mapped are never replaced or removed, also when only one
@@ -142,14 +147,16 @@ with an ordinary buffer: go there with <leader>ss from anywhere, or with
 |CTRL-W_j| and |CTRL-W_k| or your own window mappings, and write with |i|. All
 modes, registers, undo and your mappings work as usual, and <Esc> only goes to
 Normal mode. It grows to eight rows. While it is empty it says what a message
-is for right now, and in Normal mode also "Press 'i' to write". In Insert mode
-the keys to send and for a new line are in its border. Its own keys:
+is for right now, such as "Your goal", "Ask or change plan" or "Ask about your
+edits", and in Normal mode also "Press 'i' to write". In Insert mode the keys
+to send and for a new line are in its border. Its own keys:
 
     <CR>         send, in Insert and Normal mode. You stay in the box, in
                  Normal mode
     <C-j>        new line, in Insert mode
     <C-p> <C-n>  earlier and later messages of this session, in Insert mode
-    <Tab>        |sherpa-settings|, only before the first message
+
+<Tab> is not one of them: it does what Neovim or your own mapping does.
 
 The draft and its cursor stay when you go to another window, when a reply
 arrives and when the sidebar is hidden. If you close the window with |:q|,
@@ -181,9 +188,17 @@ work with your message in mind, or answers you and starts it again.
 ==============================================================================
 AGENT SETTINGS                                              *sherpa-settings*
 
-<Tab> in the Message box of a new session opens provider, model and effort.
-j and k move, <CR> changes a row, and <Esc>, "save and exit", goes back to
-your draft. After the first message the agent of a session does not change.
+<leader>sc in Normal mode, or `:Sherpa settings`, opens provider, model and
+effort from any window, as long as a session is open: before the first
+message, while the agent works and when it is done. j and k move, <CR> changes
+a row, and <Esc>, "save and exit", goes back to where you were, with your
+draft and your cursor as they are.
+
+What you chose is used from the next turn on. Saving it sends nothing. A turn
+that is running goes on with the agent it was started with, and the title of
+the Overview says what the next one uses. The new agent gets the same context
+as the one before it: the goal, the plan, what was said and decided, and the
+change under review with your edits.
 
 "CLI default" passes no flag: your CLI uses the model and the effort it is
 configured with. "Other model ID" takes any model. The models of Codex, and
@@ -213,11 +228,12 @@ A full height split on the right made of three ordinary windows. From the top:
                         one or two rows right above Status:
                         "<leader>sa accept the plan | <leader>sq exit"
                         "<leader>ss Focus chat" is there unless the cursor is
-                        in the Message box, and "<leader>sc Cancel agent"
-                        only while the agent works. A narrow sidebar has
-                        what the keys share once, and the rest of each key:
+                        in the Message box, "<leader>sc Configure" always, and
+                        "<leader>sx Cancel agent" only while the agent works.
+                        A narrow sidebar has what the keys share once, the
+                        rest of each key, and shorter names if need be:
                         "<leader>s: a accept the plan"
-                        "s Focus chat | q exit"
+                        "s Focus chat | c Configure | q exit"
       Status            the live state, always at the bottom, in a rule
                         like the titles: "─ Status  ● planning (22s) ───"
 
@@ -408,7 +424,7 @@ From the version with <leader>a mappings and edit mode:
     <leader>ax      <leader>sq
     <leader>ae      not needed, edit the change where it is
     <leader>ad      `:Sherpa discard`, or say so in the chat
-    <leader>ac      <leader>sc, or send a message
+    <leader>ac      <leader>sx, or send a message
     <leader>an ap   `:Sherpa next_chunk` and `:Sherpa prev_chunk`
 
 - With lazy.nvim replace the <leader>a entry in `keys`, see |sherpa-setup|.
@@ -420,11 +436,17 @@ From the version with <leader>a mappings and edit mode:
 
 From the version with <leader>sc for the chat:
 
-- <leader>sc cancels what the agent is doing, and is only mapped while it
-  works. The Message box is always open: go there with <leader>ss and press
-  |i|. For a selection use `:Sherpa chat`, see |sherpa-chat|.
+- <leader>sc configures the agent, see |sherpa-settings|. The Message box is
+  always open: go there with <leader>ss and press |i|. For a selection use
+  `:Sherpa chat`, see |sherpa-chat|.
 - <Esc> no longer closes the box, and after sending you stay in it.
 - <leader>ss in an open session goes to the Message box.
 - The Comms panel is called Chat. All commands have kept their names.
+
+From the version with <leader>sc for cancel and <Tab> for the settings:
+
+- <leader>sx cancels, and `:Sherpa cancel` still does. <leader>sc opens the
+  settings, at any time and not only before the first message.
+- <Tab> in the Message box is yours again.
 
  vim:tw=78:ts=8:ft=help:norl:
