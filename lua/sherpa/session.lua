@@ -47,8 +47,9 @@ function S.new()
   self.transcript = {}
   self.proposal = nil
   self.live = nil -- the buffer that has the proposal in it
-  self.confirm = nil -- what the agent understood that the user wants to drop: "plan" or "change"
-  self.before_plan = nil -- what a plan from the chat would replace, until it is accepted
+  self.confirm = nil -- what the user is asked: to drop the "plan" or the "change", or to "replan"
+  self.offer = nil -- the plan that "replan" is about. Nothing of it is used before the user agrees
+  self.before_plan = nil -- the accepted plan that another one would replace, until that is accepted
   self.pending_decision = nil
   self.findings = nil -- what the Final Review wants fixed
   self.notice = nil -- guidance shown above Status until the next action
@@ -142,11 +143,26 @@ local function plural(n, what)
 end
 
 --- Ask for the next change, or for the Final Review once every task has its changes.
-function S:advance()
+function S:advance(extra)
   if tasks.open_step(self.plan) or self.findings then
-    return self:request("step")
+    return self:request("step", extra)
   end
   return self:request("final")
+end
+
+--- Go on with the work that a message interrupted. The plan may have other tasks by now.
+function S:carry_on(during)
+  if during.kind == "step" or during.kind == "final" then
+    return self:advance(during.kind == "step" and during.extra or nil)
+  elseif during.kind ~= "review" or util.lines_equal(during.extra.after, self.proposal.new_lines) then
+    return self:request(during.kind, during.extra)
+  end
+end
+
+--- Whether a plan is accepted, so that a message can only add to it. The work that it
+--- interrupted may be another plan.
+local function approved(s, during)
+  return s.plan ~= nil and s.plan.accepted and not (during and (during.kind == "plan" or during.kind == "replan"))
 end
 
 function S:request(kind, extra)
@@ -158,7 +174,7 @@ function S:request(kind, extra)
   end
   extra = extra or {}
   live.sync(self)
-  self.confirm = nil
+  self.confirm, self.offer = nil, nil
   self.req_id = self.req_id + 1
   local id = self.req_id
   local prompt = protocol.build(self, kind, extra)
@@ -172,6 +188,7 @@ function S:request(kind, extra)
     activity = activity.new(kind),
     origin = nav.snapshot(),
     prev_state = self.state,
+    resume = self.resume,
     proposal = self.proposal,
     lines = self.proposal and self.proposal.new_lines,
     said = {},
@@ -183,6 +200,8 @@ function S:request(kind, extra)
   end
   if kind == "final" and self.plan then
     self.plan.steps[#self.plan.steps].status = "active"
+  elseif kind == "step" and tasks.open_step(self.plan) then
+    self.plan.steps[#self.plan.steps].status = "pending" -- it comes after what was added
   end
   self:refresh()
 
@@ -217,7 +236,7 @@ function S:request(kind, extra)
           panel.stop_timer()
         end
         if err then
-          self:on_failure(kind, err)
+          self:on_failure(kind, err, b)
         else
           self:on_response(kind, obj, extra, b)
         end
@@ -255,9 +274,23 @@ function S:when_free(id, obj, fn)
   })
 end
 
-function S:on_failure(kind, err)
+--- Another plan did not come, so the session is where it was before it was asked for.
+--- @return boolean whether that is somewhere else than paused
+function S:back_from_replan(b)
+  local at = b.prev_state
+  if at == "plan_review" and self.before_plan then
+    self.state, self.resume = at, nil
+  elseif b.kind == "replan" and (at == "change_review" or (at == "decision" and self.pending_decision)) then
+    self.state, self.resume = at, b.resume
+  else
+    return false
+  end
+  return true
+end
+
+function S:on_failure(kind, err, b)
   self:log("error", "Agent turn failed (" .. kind .. "): " .. err)
-  if RESUMABLE[kind] then
+  if RESUMABLE[kind] and not self:back_from_replan(b) then
     self.state = "held"
   end
   util.notify("Agent: " .. err, vim.log.levels.ERROR)
@@ -276,9 +309,8 @@ function S:on_response(kind, obj, extra, b)
     end
     if t == "clarify" then
       self.notice = "The agent asked you something"
-    elseif during and (during.kind ~= "review" or util.lines_equal(during.extra.after, self.proposal.new_lines)) then
-      -- The user only asked something, so the work they had asked for goes on.
-      self:request(during.kind, during.extra)
+    elseif during then
+      self:carry_on(during) -- the user only asked something
     end
   elseif t == "discard" then
     self.confirm = extra.types.discard
@@ -290,15 +322,26 @@ function S:on_response(kind, obj, extra, b)
     self:decide(obj.answer)
   elseif t == "decision" then
     self.pending_decision = obj
+    local at = b.prev_state
     if kind == "ask" and during then
       kind, extra = during.kind, during.extra
-    elseif kind == "ask" and self.state == "plan_review" then
+    elseif kind == "ask" and at == "plan_review" then
       kind, extra = "plan", { feedback = extra.question }
-    elseif kind == "ask" and self.state == "change_review" then
-      kind, extra = "revise", { feedback = extra.question }
     end
-    self.resume = (RESUMABLE[kind] or kind == "revise") and { kind = kind, extra = extra }
-      or { kind = self.plan and self.plan.accepted and "step" or "plan", extra = {} }
+    if kind == "ask" and at == "decision" then
+      -- Another question about the same work, which goes on after the answer.
+      self.resume = self.resume or { kind = approved(self) and "step" or "plan", extra = {} }
+    elseif kind == "ask" and approved(self) then
+      -- The message is read again with the answer. What it is about is still open: the change
+      -- under review, or the tasks.
+      self.resume = { kind = kind, extra = extra, state = at, resume = b.resume }
+    else
+      self.resume = (RESUMABLE[kind] or kind == "revise") and { kind = kind, extra = extra }
+        or { kind = approved(self) and "step" or "plan", extra = {} }
+      if kind == "revise" or (kind == "replan" and at == "change_review") then
+        self.resume.state = "change_review" -- the change stays until there is another one
+      end
+    end
     self.state = "decision"
     local lines = { "I need a decision before going on: " .. obj.question }
     for i, o in ipairs(obj.options) do
@@ -306,8 +349,12 @@ function S:on_response(kind, obj, extra, b)
     end
     self:log("agent", table.concat(lines, "\n"))
     util.notify("Agent: needs a decision. " .. keys.label("accept"), vim.log.levels.INFO)
+  elseif t == "plan_update" or (t == "plan" and kind == "ask" and approved(self, during)) then
+    self:update_plan(obj, during, b)
+  elseif t == "replan" then
+    self:offer_plan(obj, during, b)
   elseif t == "plan" then
-    self:set_plan(obj, kind, b)
+    self:set_plan(obj, b)
   elseif t == "change" then
     self:set_change(kind, obj, extra, b)
   elseif t == "done" then
@@ -360,26 +407,151 @@ function S:finish_review(obj, b)
   self:log("agent", text)
 end
 
---- @param kind string the request that led to the plan. One from the chat, in the middle of the
---- work, only replaces the plan before it when it is accepted.
-function S:set_plan(obj, kind, b)
-  local from_chat = kind == "ask" and self.state ~= "plan_review"
-  if from_chat then
+local function titles(list)
+  return "`" .. table.concat(list, "`, `") .. "`"
+end
+
+--- Tasks are known by their number, and in another list of them they can have another one.
+function S:renumber(old, new)
+  local number = {}
+  for i, st in ipairs(new) do
+    number[st] = i
+  end
+  local function moved(i)
+    return i and old[i] and number[old[i]]
+  end
+  for _, a in ipairs(self.accepted) do
+    a.step = moved(a.step)
+  end
+  self.shown_step = moved(self.shown_step)
+  if self.proposal then
+    self.proposal.step = moved(self.proposal.step)
+  end
+end
+
+--- Take what the user asked for into the accepted plan. Everything else stays where it is: what
+--- is done, the current task, and the change under review with its edits, its review and its
+--- place in the file. The accept key does what it did before.
+--- @param during table|nil the work that the message interrupted, which goes on after it
+function S:update_plan(obj, during, b)
+  local old = self.plan.steps
+  local steps, report = tasks.update(old, obj, (panel.current_step(self)), function(i)
+    return vim.iter(self.accepted):any(function(a)
+      return a.step == i
+    end)
+  end)
+  self.plan.steps = steps
+  self:renumber(old, steps)
+  local p = self.proposal
+  if tasks.open_step(self.plan) then
+    if not (p and p.step == #steps) then
+      steps[#steps].status = "pending"
+    end
+    if self.state == "done" then
+      self.state, self.resume = "held", nil
+    end
+  end
+
+  local parts = {}
+  for _, what in ipairs({ { "added", report.added }, { "changed", report.changed }, { "removed", report.removed } }) do
+    if #what[2] > 0 then
+      parts[#parts + 1] = what[1] .. " " .. titles(what[2])
+    end
+  end
+  local text, lead
+  if #parts > 0 then
+    lead = "Plan updated:"
+    local why = fresh(b, type(obj.summary) == "string" and obj.summary or "")
+    text = lead .. " " .. table.concat(parts, ", ") .. "." .. (why ~= "" and (" " .. why) or "")
+  else
+    text = "The plan stays as it is" .. (#report.started + #report.kept > 0 and "." or ": it has that already.")
+  end
+  if #report.kept > 0 then
+    text = text .. "\nNot removed, because it is started: " .. titles(report.kept) .. "."
+  elseif #report.started > 0 and obj.type == "plan_update" then
+    text = text .. "\nAlready started: " .. titles(report.started) .. ". Ask for more work on it to get another task."
+  end
+  self:say("agent", text)
+  self:log("agent", text, { lead = lead })
+  if during then
+    self:carry_on(during)
+  end
+end
+
+--- Another plan for what is left. Nothing is replaced before the user has agreed to it, and one
+--- that has all the tasks of this plan only adds to it, unless the user asked to start over.
+function S:offer_plan(obj, during, b)
+  if obj.asked ~= true and #tasks.missing(self.plan.steps, obj.steps) == 0 then
+    return self:update_plan(obj, during, b)
+  end
+  self.offer, self.confirm = obj, "replan"
+  local text = "This needs another plan: " .. obj.reason:gsub("[%s.]+$", "") .. ". Nothing is replaced until you confirm it."
+  self:say("agent", text)
+  self:log("agent", text)
+end
+
+--- What the user loses with the plan that is offered.
+--- @return string[]
+function S:offer_costs()
+  local out = {}
+  local missing = tasks.missing(self.plan.steps, self.offer.steps)
+  if #missing > 0 then
+    out[#out + 1] = "Tasks that are not in it: " .. table.concat(missing, ", ") .. "."
+  end
+  if self.proposal then
+    out[#out + 1] = string.format("The open change \"%s\" is dropped when you accept the new plan.", self.proposal.title)
+  end
+  return out
+end
+
+--- The user agreed to the plan that is offered. It is reviewed like any other, and discarding it
+--- still goes back to the one before it.
+function S:replace_plan()
+  if not self:idle_guard("replace the plan") then
+    return false
+  elseif not self.offer then
+    return self:warn("there is no other plan to use")
+  end
+  local obj = self.offer
+  self.offer, self.confirm, self.notice = nil, nil, nil
+  self:say("user", "Agreed to replace the plan.")
+  self:did("Replace the plan.")
+  self:set_plan(obj, { said = {}, prev_state = self.state, resume = self.resume })
+  self:refresh()
+  return true
+end
+
+--- The user wants to go on with the plan they have.
+function S:keep_plan()
+  if self.offer then
+    self.offer, self.confirm = nil, nil
+    self:say("user", "Kept the plan as it is.")
+    self:did("Keep the plan.")
+    self:refresh()
+  end
+  return true
+end
+
+--- A whole plan, for the user to accept. An accepted one before it, and what was open then, is
+--- there again when this one is discarded.
+--- @param b table the turn that led to it
+function S:set_plan(obj, b)
+  if approved(self) then
     self:park()
     self.before_plan = {
       plan = self.plan,
-      state = self.state,
+      state = b.prev_state,
       proposal = self.proposal,
       decision = self.pending_decision,
-      resume = self.resume,
+      resume = b.resume,
       findings = self.findings,
     }
-    self.proposal, self.pending_decision = nil, nil
-  elseif kind == "replan" then
-    self.before_plan = nil
+    self.proposal = nil
   end
+  self.pending_decision = nil
   -- What a plan is made for is what is left to do, so what is done stays in it.
-  local old = self.before_plan and self.before_plan.plan or (kind == "replan" and self.plan) or nil
+  local before = self.before_plan
+  local old = before and before.plan or (b.kind == "replan" and self.plan) or nil
   local finished = vim.tbl_filter(function(st)
     return st.status == "done" and not st.review
   end, old and old.steps or {})
@@ -394,7 +566,11 @@ function S:set_plan(obj, kind, b)
   self.shown_step = nil
   local summary = fresh(b, self.plan.summary)
   local lead = (old and "New plan proposed" or "Plan proposed") .. (summary ~= "" and ":" or ".")
-  self:log("agent", lead .. (summary ~= "" and " " .. summary or ""), { lead = lead })
+  local text = lead .. (summary ~= "" and " " .. summary or "")
+  if before and before.proposal then
+    text = text .. string.format("\nAccepting it drops the open change `%s`. Discarding it brings that back.", before.proposal.title)
+  end
+  self:log("agent", text, { lead = lead })
 end
 
 function S:set_change(kind, obj, extra, b)
@@ -421,6 +597,9 @@ function S:set_change(kind, obj, extra, b)
       self.state = old and "change_review" or "held"
     end
     return
+  end
+  if old and (kind == "ask" or kind == "revise") then
+    p.step = old.step -- another version of the same work
   end
   self:drop_proposal()
   self.proposal = p
@@ -642,8 +821,13 @@ function S:invites()
   return "Ask or give direction"
 end
 
+--- What the Final Review found is what comes next. Tasks that were added since go first.
+function S:fixes()
+  return self.findings ~= nil and not tasks.open_step(self.plan)
+end
+
 --- What comes next, which is what the accept key does.
---- @return table|nil act { id, label }
+--- @return table|nil act { id, label }: the label has two or three words, for the Overview
 function S:action()
   local function act(id, label)
     return { id = id, label = label }
@@ -651,28 +835,27 @@ function S:action()
   if self.busy then
     return nil
   elseif self.confirm then
-    return act("confirm", "confirm: discard the " .. self.confirm)
+    return act("confirm", self.confirm == "replan" and "Replace plan" or "Discard " .. self.confirm)
   elseif self.state == "plan_review" then
-    local old = self.before_plan and self.before_plan.proposal
-    return act("plan", old and "accept the plan, drop the open change" or "accept the plan")
+    return act("plan", "Accept plan")
   elseif self.state == "change_review" then
     local p = self.proposal
     if p.changed_on_disk then
-      return act("rebase", "fit the change to the new file")
+      return act("rebase", "Refit change")
     elseif not self.live then
-      return act("place", "put the change back in the file")
+      return act("place", "Restore change")
     elseif util.lines_equal(p.new_lines, p.base_lines) then
-      return act("drop", "discard it, nothing is left to apply")
+      return act("drop", "Discard change")
     elseif not p.seen then
-      return act("show", "show the change")
+      return act("show", "Show change")
     elseif self:unreviewed() then
-      return act("review", "send your edits for review")
+      return act("review", "Review edits")
     end
-    return act("change", p.user_edited and "accept your version" or "accept the change")
+    return act("change", p.user_edited and "Accept edits" or "Accept change")
   elseif self.state == "decision" then
-    return act("decide", "answer the decision")
+    return act("decide", "Answer")
   elseif self.state == "held" then
-    local label = self.findings and "fix the issues" or not self.plan and "make the plan" or "continue"
+    local label = self:fixes() and "Fix issues" or not self.plan and "Make plan" or "Continue"
     return act("next", label)
   end
 end
@@ -691,6 +874,9 @@ function S:accept()
   local id = (self:action() or {}).id
   if id == "plan" then
     self.plan.accepted = true
+    if self.before_plan then
+      self:renumber(self.before_plan.plan.steps, self.plan.steps)
+    end
     self.before_plan = nil
     self:say("user", "Accepted the plan.")
     local at, total = panel.current_step(self)
@@ -751,7 +937,9 @@ function S:apply()
   rollback.after(self, p, rec, written)
   table.insert(self.accepted, { step = p.step, title = p.title, rel = p.rel, user_edited = p.user_edited })
   local steps = self.plan and self.plan.steps or {}
-  for i = 1, p.step - 1 do
+  -- Going on to a later task finishes those before it. A fix for the Final Review does not:
+  -- tasks can have been added since.
+  for i = 1, steps[p.step] and steps[p.step].review and 0 or p.step - 1 do
     steps[i].status = "done"
   end
   if steps[p.step] then
@@ -813,6 +1001,9 @@ function S:chat(text, context)
   if during then
     types = vim.tbl_extend("force", types, protocol.replies[during.kind])
   end
+  if approved(self, during) then
+    types.plan_update, types.replan = true, true
+  end
   if self.state == "change_review" then
     types.change, types.discard = true, "change"
   elseif self.state == "plan_review" then
@@ -845,6 +1036,9 @@ end
 function S:discard()
   if not self:idle_guard("discard") then
     return false
+  end
+  if self.confirm == "replan" then
+    return self:keep_plan()
   end
   self.confirm = nil
   if self.state == "change_review" then
@@ -887,8 +1081,7 @@ function S:replan(reason)
   if self.state == "done" then
     return self:warn("the session is done")
   end
-  self:drop_proposal()
-  self.pending_decision, self.before_plan = nil, nil
+  -- What is open stays until there is another plan, and until that is accepted.
   self:say("user", "Asked to replan" .. (reason and reason ~= "" and (": " .. reason) or "."))
   self:did(reason and reason ~= "" and ("Replan: " .. reason) or "Asked for a new plan.")
   return self:request(self.plan and "replan" or "plan", { reason = reason, feedback = reason })
@@ -902,9 +1095,9 @@ function S:next()
   if self.state ~= "held" then
     return self:warn("nothing to continue; the session is waiting for: " .. self.state)
   end
-  self:did(self.findings and "Asked for a fix." or "Continued.")
+  self:did(self:fixes() and "Asked for a fix." or "Continued.")
   local r = self.resume or { kind = self.plan and "step" or "plan", extra = {} }
-  return self:request(r.kind, r.extra)
+  return self:carry_on(r)
 end
 
 --- Answer the pending decision with an option index or free text.
@@ -933,8 +1126,8 @@ function S:decide(answer, logged)
     self:log("user", "Decision: " .. text)
   end
   local r = self.resume or { kind = "step", extra = {} }
-  if r.kind == "revise" then
-    self.state = "change_review" -- the change stays until there is another one
+  if r.state then
+    self.state, self.resume = r.state, r.resume
   elseif self.plan and not self.plan.accepted then
     self.state = "plan_review" -- and so does the plan
   end
@@ -959,6 +1152,8 @@ function S:cancel(quiet)
   end
   if b.prev_state == "plan_review" and not self.plan.accepted then
     self.state, self.resume = "plan_review", nil
+  elseif self:back_from_replan(b) then
+    -- What was open still is.
   elseif RESUMABLE[b.kind] then
     self.state = "held"
   end

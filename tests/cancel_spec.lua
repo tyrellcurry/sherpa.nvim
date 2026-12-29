@@ -45,7 +45,7 @@ end
 KEY = function() return vim.fn.maparg("<leader>sx", "n") end
 ]]
 
-local HINT = "<leader>sx Cancel agent"
+local HINT = "sx Cancel agent"
 
 local function status(t, text)
   t.see(text, function(rows)
@@ -110,7 +110,7 @@ T.test("cancel: what is under review stays under review, with the edits of the u
       t.keys(" sx")
       status(t, "■ waiting for you: review the plan")
       t.see("the plan", function(rows)
-        return find(rows, "○ 0. Plan, waiting for your approval") and find(rows, "<leader>sa accept the plan") and find(rows, "1. Fix add")
+        return find(rows, "○ 0. Plan, waiting for your approval") and find(rows, "sa Accept plan") and find(rows, "1. Fix add")
       end)
       late(t, "plan")
     end
@@ -120,7 +120,7 @@ T.test("cancel: what is under review stays under review, with the edits of the u
     t.keys(" sx")
     status(t, "■ paused: continue or replan")
     t.see("that the plan was accepted", function(rows)
-      return find(rows, "<leader>sa continue") and not find(rows, "waiting for your approval")
+      return find(rows, "sa Continue") and not find(rows, "waiting for your approval")
     end)
     late(t, "step")
     t.lua("HANG = {}")
@@ -146,7 +146,7 @@ T.test("cancel: what is under review stays under review, with the edits of the u
     t.lua("HANG = {}")
     t.keys(" sa")
     t.see("the review", function(rows)
-      return find(rows, "Fine.") and find(rows, "<leader>sa accept your version")
+      return find(rows, "Fine.") and find(rows, "sa Accept edits")
     end)
     t.keys(" sa")
     status(t, "■ done")

@@ -124,7 +124,7 @@ T.test("final review: issues are not done, they are fixed and reviewed again", f
   T.eq({ "held", "active" }, { s.state, s.plan.steps[2].status })
   T.ok(H.log():find("Final Review found issues, not fixed yet: add has no comment\n  Not verified: the tests.", 1, true), H.log())
   T.ok(H.status():find("paused: the final review found issues", 1, true))
-  T.ok(H.foot():find("fix the issues", 1, true))
+  T.ok(H.foot():find("Fix issues", 1, true))
   vim.wait(50)
   T.eq(3, #calls, "nothing is fixed without the user")
 

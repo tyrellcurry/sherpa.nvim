@@ -488,7 +488,8 @@ end
 
 --- Ask before something is thrown away. "Keep it" is selected first and is also what <Esc> does.
 --- @param opts table { title, lines, yes }
-function M.confirm(opts, on_yes)
+--- @param on_no function|nil only when they said so, not when they went to another window
+function M.confirm(opts, on_yes, on_no)
   local lines = vim.list_slice(opts.lines)
   vim.list_extend(lines, { "", " Keep it", " " .. opts.yes })
   return menu(lines, {
@@ -499,6 +500,12 @@ function M.confirm(opts, on_yes)
   }, function(at)
     if at == 2 then
       on_yes()
+    elseif on_no then
+      on_no()
+    end
+  end, function(left)
+    if on_no and not left then
+      on_no()
     end
   end)
 end

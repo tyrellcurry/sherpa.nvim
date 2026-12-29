@@ -48,7 +48,7 @@ local function pinned(when)
   T.eq(rows >= 8, lines[#lines - below - 1] == "", when .. ": with an empty row above it")
   for name, win in pairs({ plan_gap = plan, log_gap = panel.log_win }) do
     local gap, height = panel.pins[name], api.nvim_win_get_height(win)
-    T.eq(height >= 7, gap ~= nil, when .. ": a blank row where there is room")
+    T.eq(height >= (win == plan and 9 or 7), gap ~= nil, when .. ": a blank row where there is room")
     if gap then
       local c = H.pin(gap, win)
       T.eq({ win, "NW", 0, 0, api.nvim_win_get_width(win), 1, false }, { c.win, c.anchor, c.row, c.col, c.width, c.height, c.focusable }, when)
@@ -114,7 +114,7 @@ T.test("sidebar: full height split on the right, Chat on top and the Overview be
     { " Planned Tasks  step 1 of 3", " ▶ 1. Fix add", " ○ 2. Document add", " ○ 3. Final Review" },
     lines
   )
-  T.eq({ "", " :Sherpa: accept accept the change | start Focus chat", " settings Configure | exit", "", " Status  ■ waiting for you: review the change", "" }, panel.foot_lines())
+  T.eq({ "", " :Sherpa accept Accept change | :Sherpa start", " :Sherpa settings             | :Sherpa exit", "", " Status  ■ waiting for you: review the change", "" }, panel.foot_lines())
   for _, gone in ipairs({ "Progress", "|||", "fix calc", "calc.lua", "Change under review", "waiting for you", "Commands" }) do
     T.eq(nil, plan_text():find(gone, 1, true), "not in the section: " .. gone)
   end
@@ -148,7 +148,7 @@ T.test("sidebar: the bottom layout is still available", function()
   T.ok(plan_text():find("step 1 of 3", 1, true))
   pinned("bottom layout")
   T.eq(1, row_of(" Planned Tasks  step 1 of 3"))
-  T.ok(H.foot():find("accept the change start Focus chat | settings Configure | exit Status", 1, true), H.foot())
+  T.ok(H.foot():find(":Sherpa accept Accept change | :Sherpa start :Sherpa settings | :Sherpa exit Status", 1, true), H.foot())
 end)
 
 T.test("status: the live state is on the last row and counts while the agent works", function()
@@ -246,7 +246,7 @@ T.test("tasks: a long plan is listed whole for review, then around the current t
     row_of(string.format(" ○ %d. Task title %d", i, i))
   end
   T.eq(" Planned Tasks  31, scroll to see all", panel.plan_lines()[1])
-  T.eq({ "", " :Sherpa: accept accept the plan | start Focus chat", " settings Configure | exit", "" }, vim.list_slice(panel.foot_lines(), 1, 4), "the commands stay in view while the list scrolls")
+  T.eq({ "", " :Sherpa accept Accept plan | :Sherpa start Focus chat", " :Sherpa settings Configure | :Sherpa exit Exit", "" }, vim.list_slice(panel.foot_lines(), 1, 4), "the commands stay in view while the list scrolls")
   pinned("a long plan")
 
   -- The cursor never goes under the pinned rows, whichever way it is scrolled.
@@ -349,8 +349,9 @@ T.test("sidebar: a short terminal gets a compact summary and keeps room for the 
   local text = plan_text()
   T.eq("Status  ■ review the change", status(), "the state stays")
   T.ok(text:find("▶ 1. Fix add", 1, true), "the current step stays")
-  T.ok(H.foot():find("accept", 1, true) and H.foot():find("exit", 1, true), "and all the commands")
-  T.eq(nil, text:find("2. Document add", 1, true))
+  T.ok(H.foot():find(":Sherpa accept", 1, true) and H.foot():find(":Sherpa exit", 1, true), "and all the commands")
+  T.ok(text:find("○ 2. Document add", 1, true), "with the next one")
+  T.eq(nil, text:find("3. Final Review", 1, true))
 
   vim.o.lines = 11
   vim.cmd("silent tabnew | silent tabonly")
@@ -379,7 +380,7 @@ T.test("sidebar: the Overview has 40 percent of the height in every state, with 
       api.nvim_win_get_position(panel.plan_win)[1] + height,
       when .. ": it ends where the code ends"
     )
-    T.ok(H.foot():find("exit", 1, true), when .. ": with the commands")
+    T.ok(H.foot():find(":Sherpa exit", 1, true), when .. ": with the commands")
   end
   H.script({ plan = { { delay = 30, response = H.plan } }, step = { { delay = 30, response = H.fix }, { error = "boom" } } })
   sherpa.start("fix calc")
@@ -402,8 +403,8 @@ T.test("sidebar: the Overview has 40 percent of the height in every state, with 
   T.eq({
     "",
     " Follow: off (explore)",
-    " :Sherpa accept send your edits for review|:Sherpa start Focus chat",
-    " :Sherpa settings Configure | :Sherpa exit exit",
+    " :Sherpa accept Review edits | :Sherpa start Focus chat",
+    " :Sherpa settings Configure  | :Sherpa exit Exit",
     "",
     " Status  ■ waiting for you: your edits need a review",
     "",
@@ -419,12 +420,10 @@ T.test("sidebar: the Overview has 40 percent of the height in every state, with 
   end
 end)
 
-T.test("sidebar: the commands take one or two rows right above Status, with pipes, at every width", function()
+T.test("sidebar: the commands are two aligned columns under <leader>, right above Status, at every width", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   vim.g.mapleader = " "
-  local plan2 = { type = "plan", summary = "More.", steps = { { title = "Fix add" }, { title = "Add sub" } } }
-  local whole = 0
   --- @param next string|nil what the accept key does
   local function check(when, next)
     for _, width in ipairs({ 24, 29, 33, 41, 56, 70 }) do
@@ -432,122 +431,87 @@ T.test("sidebar: the commands take one or two rows right above Status, with pipe
       local at = when .. ", width " .. width .. ": " .. vim.inspect(panel.foot_lines())
       local rows = vim.deepcopy(panel.foot_lines())
       while not table.remove(rows):find("^ Status  ") do end
-      T.eq({ "", "" }, { table.remove(rows), table.remove(rows, 1) }, "a blank row on both sides, " .. at)
-      T.ok(#rows == 1 or #rows == 2, at)
+      T.eq({ "", "", " <leader>" }, { table.remove(rows), table.remove(rows, 1), table.remove(rows, 1) }, "a blank row on both sides, " .. at)
+      T.eq(2, #rows, at)
+      local pipes = {}
       for _, row in ipairs(rows) do
         T.ok(vim.fn.strdisplaywidth(row) < width, at)
-        T.ok(row:find("^ [^ |]") and not row:find("[| ]$"), "a pipe is only between two commands, " .. at)
+        T.ok(row:find("^ s%l %u") and not row:find("[| ]$"), "a key without <leader>, then what it does, " .. at)
+        pipes[#pipes + 1] = row:find("|", 1, true)
       end
+      T.ok(#pipes == 1 or pipes[1] == pipes[2], "the pipes are aligned, " .. at)
       local text = table.concat(rows, " ")
-      local once = text:find("<leader>s: ", 1, true) ~= nil
-      T.ok(not next or text:find(once and next:sub(10, 16) or next, 1, true), "what comes next, " .. at)
-      T.ok(text:find(once and "q exit" or "<leader>sq exit", 1, true), "and the exit, " .. at)
-      if api.nvim_get_current_win() ~= panel.input_win then
-        T.ok(once and text:find("s: s chat", 1, true) or text:find("[ |]s chat") or text:find(once and "s Focus chat" or "<leader>ss Focus chat", 1, true), "and the Message box, " .. at)
-      end
-      T.ok(once and text:find("c setup", 1, true) or text:find(once and "c Configure" or "<leader>sc Configure", 1, true), "and the settings, " .. at)
-      if width >= 56 then
-        T.ok(not next or text:find(once and next:sub(10) or next, 1, true), at)
-        whole = whole + 1
-      end
-      for _, gone in ipairs({ "Commands", "write", "<CR>", "<C-j>", "new line" }) do
-        T.eq(nil, (plan_text() .. text):find(gone, 1, true), gone .. ", " .. at)
+      T.ok(not next or text:find(width > 24 and next or next:match("^%S+ %S+"), 1, true), "what comes next, " .. at)
+      T.ok(text:find("sq Exit", 1, true) and (text:find("sc Configure", 1, true) or text:find("sc Setup", 1, true)), at)
+      T.eq(api.nvim_get_current_win() ~= panel.input_win, text:find("ss Focus chat", 1, true) ~= nil or text:find("ss Chat", 1, true) ~= nil, at)
+      for _, gone in ipairs({ "Commands", "write", "<CR>", "<C-j>", "new line", "…" }) do
+        T.eq(nil, text:find(gone, 1, true), gone .. ", " .. at)
       end
     end
   end
-  H.script({ plan = { { delay = 200, response = H.plan } }, step = { H.fix, { error = "boom" } }, ask = { plan2 } }, { mappings = { prefix = "<leader>s" } })
+  H.script({ plan = { { delay = 200, response = H.plan } }, step = { H.fix, { error = "boom" } } }, { mappings = { prefix = "<leader>s" } })
   sherpa.start()
   api.nvim_set_current_win(panel.log_win)
   check("a new session")
   sherpa.start("fix calc")
-  check("planning")
-  resize(40) -- the sidebar of a terminal with 80 columns
-  T.eq({ " <leader>s: x Cancel agent", " s Focus chat | c Configure | q exit" }, vim.list_slice(panel.foot_lines(), 2, 3))
-  resize(56)
-  T.eq({ " <leader>sx Cancel agent | <leader>ss Focus chat", " <leader>sc Configure | <leader>sq exit" }, vim.list_slice(panel.foot_lines(), 2, 3))
+  check("planning", "sx Cancel")
   local s = H.idle()
-  check("plan review", "<leader>sa accept the plan")
-  for _, win in ipairs({ panel.input_win, panel.plan_win, panel.log_win }) do
-    api.nvim_set_current_win(win)
-    resize(56)
-    local rows = vim.list_slice(panel.foot_lines(), 2, 3)
-    resize(40)
-    T.eq(win == panel.input_win and { " <leader>sa accept the plan", " <leader>sc Configure|<leader>sq exit" } or { " <leader>s: a accept the plan", " s Focus chat | c Configure | q exit" }, vim.list_slice(panel.foot_lines(), 2, 3))
-    T.eq(win == panel.input_win and { " <leader>sa accept the plan | <leader>sc Configure", " <leader>sq exit" } or { " <leader>sa accept the plan | <leader>ss Focus chat", " <leader>sc Configure | <leader>sq exit" }, rows)
-  end
+  check("plan review", "sa Accept plan")
+  api.nvim_set_current_win(panel.input_win)
+  check("in the Message box", "sa Accept plan")
+  api.nvim_set_current_win(panel.log_win)
   s:accept()
   H.idle()
-  check("change review", "<leader>sa accept the change")
-  s:send("also add sub")
-  H.idle()
-  check("a plan in between", "<leader>sa accept the plan, drop the open change")
-  s:discard()
+  check("change review", "sa Accept change")
+  H.edit(s, 4, 4, { "  return b + a" })
+  check("an edited change", "sa Review edits")
+  H.edit(s, 4, 4, { "  return a + b" })
   s:accept()
   H.idle()
-  check("paused", "<leader>sa continue")
-  T.eq(12, whole)
+  check("paused", "sa Continue")
 end)
 
-T.test("sidebar: the commands of a narrow sidebar are all there, in two rows", function()
+T.test("sidebar: the commands of a narrow sidebar are all there, and stand in for keys that are taken", function()
   H.fixture()
   vim.cmd.edit("calc.lua")
   vim.g.mapleader = " "
   local code = api.nvim_get_current_win()
-  local function rows(width)
-    resize(width)
-    return vim.tbl_filter(function(l)
-      return l:find("%S") and not l:find("^ Status  ")
-    end, panel.foot_lines())
-  end
   local function is(want, when)
     for width, lines in pairs(want) do
-      T.eq(lines, rows(width), when .. ", width " .. width)
+      resize(width)
+      T.eq(lines, vim.tbl_filter(function(l)
+        return l:find("%S") and not l:find("^ Status  ")
+      end, panel.foot_lines()), when .. ", width " .. width)
     end
   end
-  local FULL = " s Focus chat | c Configure | q exit"
-  local BRIEF = " s chat | c setup | q exit"
-  local TIGHT = " s chat|c setup|q exit"
-  H.script({ plan = { H.plan }, step = { H.fix }, ask = { { hang = true } } }, { mappings = { prefix = "<leader>s" } })
+  local L = " <leader>"
+  local calls = H.script({ plan = { H.plan }, step = { H.fix }, ask = { { hang = true } } }, { mappings = { prefix = "<leader>s" } })
   sherpa.start("fix calc")
   local s = H.idle()
   local width = api.nvim_win_get_width(panel.log_win)
   api.nvim_set_current_win(code)
-  local plan = {
-    [24] = { " <leader>s: a accept…", TIGHT },
-    [28] = { " <leader>s: s chat|c setup", " q exit|a accept the plan" },
-    [32] = { " <leader>s: a accept the plan", BRIEF },
-    [39] = { " <leader>s: a accept the plan", FULL },
-    [40] = { " <leader>s: a accept the plan", FULL },
-    [width] = { " <leader>sa accept the plan | <leader>ss Focus chat", " <leader>sc Configure | <leader>sq exit" },
-  }
-  is(plan, "idle")
-  s:send("why?")
-  is({
-    [24] = { " <leader>s: x Cancel…", TIGHT },
-    [28] = { " <leader>s: x Cancel agent", BRIEF },
-    [32] = { " <leader>s: x Cancel agent", BRIEF },
-    [39] = { " <leader>s: x Cancel agent", FULL },
-    [40] = { " <leader>s: x Cancel agent", FULL },
-    [width] = { " <leader>sx Cancel agent | <leader>ss Focus chat", " <leader>sc Configure | <leader>sq exit" },
-  }, "busy")
-  api.nvim_set_current_win(panel.input_win)
-  is({ [28] = { " <leader>s: x Cancel agent", " c Configure | q exit" } }, "busy, in the Message box")
-  api.nvim_set_current_win(code)
-  s:cancel()
-  is(plan, "idle again")
-
-  -- The longest one is cut, and nothing else.
   s:accept()
   H.idle()
-  H.edit(s, 4, 4, { "  return b + a" })
+  local change = {
+    [24] = { L, " sa Accept | ss Chat", " sc Setup  | sq Exit" },
+    [28] = { L, " sa Accept change|ss Chat", " sc Setup        |sq Exit" },
+    [34] = { L, " sa Accept change | ss Chat", " sc Setup         | sq Exit" },
+    [36] = { L, " sa Accept change | ss Focus chat", " sc Configure     | sq Exit" },
+    [width] = { L, " sa Accept change | ss Focus chat", " sc Configure     | sq Exit" },
+  }
+  is(change, "idle")
+  s:send("why?")
   is({
-    [28] = { " <leader>s: s chat|c setup", " q exit|a send your edits…" },
-    [39] = { " <leader>s: s Focus chat|c Configure", " q exit|a send your edits for review" },
-    [40] = { " <leader>s: s Focus chat | c Configure", " q exit | a send your edits for review" },
-    [width] = { " <leader>s: a send your edits for review", FULL },
-  }, "a long one")
+    [24] = { L, " sx Cancel | ss Chat", " sc Setup  | sq Exit" },
+    [width] = { L, " sx Cancel agent | ss Focus chat", " sc Configure    | sq Exit" },
+  }, "busy")
+  api.nvim_set_current_win(panel.input_win)
+  is({ [width] = { L, " sx Cancel agent | sc Configure", " sq Exit" } }, "busy, in the Message box")
+  api.nvim_set_current_win(code)
+  s:cancel()
+  is(change, "idle again")
 
-  -- Keys that something else has are not shown: the command is, whatever the others share.
+  -- Keys that something else has are not shown: the command is, in the same place.
   local function taken(key, want)
     vim.keymap.set("n", "<leader>s" .. key, "<Nop>", { desc = "mine" })
     sherpa_keys.setup()
@@ -556,27 +520,39 @@ T.test("sidebar: the commands of a narrow sidebar are all there, in two rows", f
     vim.keymap.del("n", "<leader>s" .. key)
     sherpa_keys.setup()
   end
-  taken("s", {
-    [24] = { " <leader>s: a send yo…", " q exit|:Sherpa start" }, -- the only case without room for all
-    [28] = { " <leader>s: a sen…|c setup", " q exit | :Sherpa start" },
-    [39] = { " :Sherpa start | <leader>s: c setup", " q exit|a send your edits for review" },
-  })
   taken("a", {
-    [28] = { " <leader>s: s chat|c setup", " q exit|:Sherpa accept se…" },
-    [39] = { " :Sherpa accept send your edits for…", " <leader>s: s chat | c setup | q exit" },
+    [width] = { L, " :Sherpa accept Accept change | ss Focus chat", " sc Configure                 | sq Exit" },
+    [40] = { L, " :Sherpa accept | ss Focus chat", " sc Configure   | sq Exit" },
   })
-  s:send("why?")
-  taken("c", {
-    [28] = { " <leader>s: s chat|q exit", " x Cance…|:Sherpa settings" },
-    [32] = { " <leader>s: s chat | q exit", " x Cancel ag…|:Sherpa settings" },
-    [39] = { " <leader>s: x Cancel agent | s chat", " q exit | :Sherpa settings" },
-    [width] = { " <leader>sx Cancel agent | <leader>ss Focus chat", " :Sherpa settings Configure | <leader>sq exit" },
+  taken("s", { [40] = { L, " sa Accept change | :Sherpa start", " sc Configure     | sq Exit" } })
+  taken("c", { [40] = { L, " sa Accept change | ss Focus chat", " :Sherpa settings | sq Exit" } })
+
+  -- Another prefix. One without <leader> has no row for it.
+  local function prefix(value, want)
+    require("sherpa.config").options.mappings = value and { prefix = value }
+    sherpa_keys.setup()
+    is(want, tostring(value))
+  end
+  prefix("<leader>a", { [40] = { L, " aa Accept change | as Focus chat", " ac Configure     | aq Exit" } })
+  prefix(",s", { [40] = { " ,sa Accept change | ,ss Focus chat", " ,sc Configure     | ,sq Exit" } })
+  prefix(false, {
+    [40] = { " :Sherpa accept   | :Sherpa start", " :Sherpa settings | :Sherpa exit" },
+    [width] = { " :Sherpa accept Accept change | :Sherpa start", " :Sherpa settings             | :Sherpa exit" },
   })
-  taken("x", {
-    [28] = { " <leader>s: s chat|c setup", " q exit|:Sherpa cancel Ca…" },
-    [40] = { " <leader>s: s Focus chat | c Configure", " q exit | :Sherpa cancel Cancel agent" },
-    [width] = { " :Sherpa cancel Cancel agent | <leader>ss Focus chat", " <leader>sc Configure | <leader>sq exit" },
-  })
+  T.eq(3, #calls)
+end)
+
+T.test("sidebar: a terminal of 80x24 shows the current task and the next one", function()
+  H.fixture()
+  vim.cmd.edit("calc.lua")
+  vim.o.columns, vim.o.lines = 80, 24
+  vim.cmd("silent tabnew | silent tabonly")
+  local s = H.to_change({ plan = { H.plan }, step = { H.fix, H.doc } }, { mappings = { prefix = "<leader>s" } })
+  T.eq({ " Planned Tasks  step 1 of 3", " ▶ 1. Fix add", " ○ 2. Document add" }, panel.plan_lines())
+  T.eq({ " <leader>", " sa Accept change | ss Focus chat", " sc Configure     | sq Exit" }, vim.list_slice(panel.foot_lines(), 1, 3))
+  s:accept()
+  H.idle()
+  T.eq({ " Planned Tasks  step 2 of 3", " ▶ 2. Document add", " ○ 3. Final Review" }, panel.plan_lines())
 end)
 
 T.test("sidebar: the pinned rows go where the Overview goes", function()
@@ -630,17 +606,17 @@ T.test("sidebar: a terminal that is too short keeps the commands pinned", functi
   local s = H.idle()
   short(12)
   pinned("plan review")
-  T.ok(plan_text():find("^ <leader>s: a a?c?…|s chat|c setup|q exit"), "the commands come first when there is only one row for them and the tasks: " .. plan_text())
+  T.ok(plan_text():find("^ <leader>sa Accept | "), "the command that comes next is first when there is only one row for them and the tasks: " .. plan_text())
   short(15)
   pinned("plan review")
   local foot = table.concat(panel.foot_lines(), "\n")
-  T.ok(foot:find("accept the plan", 1, true) and foot:find("exit", 1, true), "the commands are pinned: " .. foot)
+  T.ok(foot:find("sa Accept plan", 1, true) and foot:find("sq Exit", 1, true), "the commands are pinned: " .. foot)
   T.ok(plan_text():find(" ○ 3. Final Review", 1, true), "the whole plan is there to be scrolled")
   s:accept()
   H.idle()
   pinned("change review")
   visible("change review")
-  T.ok(plan_text():find("▶ 1. Fix add", 1, true) and H.foot():find("exit", 1, true), plan_text() .. H.foot())
+  T.ok(plan_text():find("▶ 1. Fix add", 1, true) and H.foot():find("sq Exit", 1, true), plan_text() .. H.foot())
 end)
 
 T.test("activity: focus with :Sherpa activity or window motions, easy return", function()
@@ -820,18 +796,18 @@ T.test("bindings: one key moves forward, and no hints for removed keys", functio
   )
   sherpa.start("fix calc")
   local s = H.idle()
-  T.ok(H.foot():find("<leader>sa accept the plan", 1, true))
-  T.ok(H.foot():find("<leader>sq exit", 1, true))
+  T.ok(H.foot():find("sa Accept plan", 1, true))
+  T.ok(H.foot():find("sq Exit", 1, true))
   keys(" sa")
   H.idle()
   T.eq("decision", s.state)
-  T.ok(H.foot():find("<leader>sa answer the decision", 1, true))
+  T.ok(H.foot():find("sa Answer", 1, true))
   keys(" sa")
   T.ok(api.nvim_win_get_config(0).relative ~= "", "the same key opens the decision")
   keys("2")
   H.call(calls, 3)
   T.eq("held", s.state)
-  T.ok(H.foot():find("<leader>sa continue", 1, true))
+  T.ok(H.foot():find("sa Continue", 1, true))
   keys(" sa")
   H.call(calls, 4)
   T.eq("change_review", s.state)

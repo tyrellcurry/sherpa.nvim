@@ -145,7 +145,7 @@ T.test("configure: from every pane in every state, and back to it with everythin
     --- @param key string the hint next to the ones that are always there
     local function check(invite, key, when)
       t.see(when .. ": " .. invite, function(rows)
-        return find(rows, "│ " .. invite .. " ") and find(rows, "c Configure") and (find(rows, "<leader>sx Cancel agent") ~= nil) == (key == "x")
+        return find(rows, "│ " .. invite .. " ") and find(rows, "c Configure") and (find(rows, "sx Cancel agent") ~= nil) == (key == "x")
           and not find(rows, "<Tab>")
       end)
       T.wait(function()
@@ -192,7 +192,7 @@ T.test("configure: from every pane in every state, and back to it with everythin
     t.keys(" sa")
     check("Ask about the review", "x", "reviewing")
     t.lua("REPLY('review')")
-    status(t, "accept your version")
+    status(t, "Accept edits")
     t.keys(" sa")
     check("Ask about the review", "x", "the final review")
     t.lua("REPLY('final')")
@@ -264,7 +264,7 @@ T.test("configure: a change while the agent works counts from the next turn on, 
     T.eq("codex exec -", started(t, 4))
     T.ok(t.lua("return PROMPT()"):find("mine", 1, true))
     t.lua("REPLY('review')")
-    status(t, "accept your version")
+    status(t, "Accept edits")
 
     -- A question while the final review runs: that goes on by itself, also with the dialog open.
     t.keys(" sa")
@@ -320,7 +320,7 @@ T.test("configure: the keys are only there in a session, and never taken from th
     status(t, "● planning")
     t.see("both commands instead of the keys", function(rows)
       local text = table.concat(rows, " ")
-      return text:find(":Sherpa cancel Cancel agent", 1, true) and text:find(":Sherpa settings Configure", 1, true)
+      return text:find(":Sherpa cancel", 1, true) and text:find(":Sherpa settings", 1, true)
     end)
     t.keys(" sc sx")
     T.eq({ "mine", "mine", 2 }, t.lua(MAP))

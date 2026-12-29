@@ -56,10 +56,10 @@ local EDGE = 1
 local AUGROUP = "SherpaPanel"
 local FRAME_MS = 120 -- one frame of the loading bar
 local SHARE = 0.4 -- of the height of the sidebar, for the Overview
--- The title, the blank row, two rows of tasks, two of commands and Status. A section with
--- fewer rows has no blank row.
+-- The title, two rows of tasks, three of commands and Status.
 local MIN_ROWS = 7
-local COMMAND_ROWS = 2 -- at most
+local GAP_ROWS = 9 -- from this height on it also has a blank row under the title
+local COMMAND_ROWS = 3 -- at most: <leader>, and two rows of keys
 -- The Message box: its rows of text, and what is left of them for a long message. The border
 -- has a blank column outside and inside of it, on both sides.
 local BOX_ROWS, BOX_MAX = 3, 8
@@ -1034,20 +1034,27 @@ local BUSY_TEXT = {
 
 --- What can be done right now, the most important first. How to write and send is in the
 --- Message box itself.
---- @return table[] list of { key, label, brief, keep, stem, rest, act }. `brief` is a shorter
---- label, `keep` says what stays longest when there is no room, and `act` marks what the session
---- waits for.
+--- @return table[] list of { key, label, brief, keep, leader, alone }. `brief` is a shorter
+--- label, and `keep` says what stays longest when there is no room. `leader` is the key without
+--- its <leader>. `alone` is a command that stands in for a key, which says enough by itself.
 local function hints(s)
   if s.state == "stopped" then
     return {}
   end
   local out = {}
   local function named(keep, name, label, brief)
-    local key, stem, rest = keys.label(name)
-    out[#out + 1] = { keep = keep, key = key, label = label, brief = brief, stem = stem, rest = rest, act = keep == 4 }
+    local key = keys.label(name)
+    out[#out + 1] = {
+      keep = keep,
+      key = key,
+      label = label,
+      brief = brief or label:match("^%S+"),
+      leader = key:match("^<[Ll]eader>(.+)$"),
+      alone = key:find("^:") ~= nil,
+    }
   end
   if M.typing == "insert" then
-    return { { keep = 1, key = "<Esc>", label = "Normal mode" } }
+    return { { keep = 1, key = "<Esc>", label = "Normal mode", brief = "Normal mode" } }
   end
   local act = s.state ~= "new" and s:action()
   if act then
@@ -1056,10 +1063,10 @@ local function hints(s)
     named(4, "cancel", "Cancel agent")
   end
   if not M.typing then
-    named(3, "start", "Focus chat", "chat")
+    named(3, "start", "Focus chat", "Chat")
   end
-  named(1, "settings", "Configure", "setup")
-  named(2, "exit", "exit")
+  named(1, "settings", "Configure", "Setup")
+  named(2, "exit", "Exit")
   return out
 end
 
@@ -1117,7 +1124,9 @@ function M.status(s)
     return string.format("● %s (%ds)", M.busy_text(s.busy.kind), secs), "SherpaBusy"
   end
   local text = STATE_TEXT[s.state]
-  if s.state == "held" and s.findings then
+  if s.confirm == "replan" then
+    text = "waiting for you: replace the plan?"
+  elseif s.state == "held" and s.findings then
     text = "paused: the final review found issues"
   elseif s.state == "held" and not s.plan then
     text = "waiting for you: no plan yet"
@@ -1208,9 +1217,10 @@ local function task_lines(s, width, rows)
   local from, to = 1, total
   if total > room then
     local at = M.current_step(s)
-    -- Two of the rows say how many tasks are left out, or one at either end.
-    local n = math.max(1, room - 2)
-    from = math.max(1, math.min(at - (n > 1 and 1 or 0), total - n + 1))
+    -- Two of the rows say how many tasks are left out, or one at either end. With fewer rows
+    -- there is only the current one and what comes next.
+    local n = math.max(1, room >= 3 and room - 2 or room)
+    from = math.max(1, math.min(at - (room >= 3 and n > 1 and 1 or 0), total - n + 1))
     to = from + n - 1
     if room >= 3 and from == 1 then
       to = to + 1
@@ -1245,100 +1255,81 @@ local function decision_lines(s, width)
   return out
 end
 
---- The commands with what their keys share written once: "<leader>s: a accept | q exit".
---- @param hs table[] see hints
---- @param cut integer how many characters of the label of `act` are left
---- @param room integer|false how wide any other one can be
---- @param brief boolean whether the others have their shorter label
-local function short(hs, cut, room, brief)
-  local groups, by = {}, {}
-  for _, h in ipairs(hs) do
-    local stem = h.stem or h.key
-    if not by[stem] then
-      by[stem] = {}
-      groups[#groups + 1] = by[stem]
-    end
-    table.insert(by[stem], h)
-  end
-  local out = {}
-  for _, group in ipairs(groups) do
-    for i, h in ipairs(group) do
-      local label = brief and h.brief or h.label
-      if h.act and cut < vim.fn.strchars(label) then
-        label = vim.trim(vim.fn.strcharpart(label, 0, cut)) .. "…"
-      end
-      local key = #group == 1 and h.key or (i == 1 and h.stem .. ": " or "") .. h.rest
-      -- A command says enough on its own.
-      local alone = label == h.rest or (h.stem == ":Sherpa" and (label == "…" or label == h.brief))
-      local text = alone and key or key .. " " .. label
-      out[#out + 1] = (h.act or not room) and text or trunc(text, room)
-    end
-  end
-  return out
-end
-
---- The commands that apply, in at most `most` rows with a pipe between them. A command is never
---- split. In a narrow sidebar the first of these that has room for all of them is used:
+--- The commands that apply, in at most `most` rows: two columns with a pipe between them, under
+--- a row with the <leader> that the keys begin with. A command is never wrapped or cut, unless
+--- the sidebar is too narrow for a single one. The first of these that has room is used:
 ---   1. as they are
----   2. without the blanks around a pipe, as in a terminal of 80 columns
----   3. with what the keys share written once, and if need be the main command further down
----   4. like 3, with shorter labels for the others
----   5. like 4, with the end of the label of the main command cut
----   6. like 5, and one that is wider than a row is cut as well
---- Two rows have room for all of them, unless the sidebar is very narrow and commands stand in
---- for keys that something else has. The main command stays longest.
+---   2. without a label for the commands that stand in for a key that something else has, the
+---      one that comes next last
+---   3. with shorter labels, without the blanks around the pipe, or both. The label of the one
+---      that comes next is the last to get shorter
+---   4. in one column
+--- What matters least goes when there is still no room. Without a row for <leader> the keys
+--- are written in full.
 local function command_lines(s, width, most)
   local hs = hints(s)
-  local function fits(text)
-    return vim.api.nvim_strwidth(text) < width
+  local has_leader = vim.iter(hs):any(function(h)
+    return h.leader ~= nil
+  end)
+  local function cell(h, header, how)
+    local key = header and h.leader or h.key
+    if h.alone and (how.alone == "all" or (how.alone and h.keep < 4)) then
+      return key
+    end
+    local brief = how.brief == "all" or (how.brief and h.keep < 4)
+    return key .. " " .. (brief and h.brief or h.label)
   end
   --- The rows, or nothing when there is no room.
-  local function pack(texts)
-    for _, pipes in ipairs({ { " | " }, { " | ", "|" }, { "|" } }) do
-      local rows = {}
-      for _, text in ipairs(texts) do
-        local joined = vim.iter(#rows > 0 and pipes or {}):map(function(pipe)
-          return rows[#rows] .. pipe .. text
-        end):find(fits)
-        rows[joined and #rows or #rows + 1] = joined or " " .. text
+  local function lay_out(header, how)
+    local cells = vim.tbl_map(function(h)
+      return cell(h, header, how)
+    end, hs)
+    local column = 0
+    local columns = how.pipe and 2 or 1
+    for i = 1, #cells - 1, columns do
+      column = math.max(column, vim.api.nvim_strwidth(cells[i]))
+    end
+    local rows = { header and " <leader>" or nil }
+    for i = 1, #cells, columns do
+      local row = " " .. cells[i]
+      if columns == 2 and cells[i + 1] then
+        row = row .. string.rep(" ", column - vim.api.nvim_strwidth(cells[i])) .. how.pipe .. cells[i + 1]
       end
-      if #rows <= most and vim.iter(rows):all(fits) then
+      if vim.api.nvim_strwidth(row) >= width then
+        return nil
+      end
+      rows[#rows + 1] = row
+    end
+    return #rows <= most and rows or nil
+  end
+  local function best()
+    for _, how in ipairs({
+      { pipe = " | " },
+      { pipe = " | ", alone = "others" },
+      { pipe = " | ", alone = "all" },
+      { pipe = " | ", alone = "all", brief = true },
+      { pipe = "|", alone = "all" },
+      { pipe = "|", alone = "all", brief = true },
+      { pipe = " | ", alone = "all", brief = "all" },
+      { alone = "all", brief = true }, -- one column
+    }) do
+      local rows = lay_out(has_leader and most > 1, how)
+      if rows then
         return rows
       end
     end
   end
-  local function long(h)
-    return h.key .. " " .. h.label
-  end
-  local function lay_out()
-    local rows = pack(vim.tbl_map(long, hs))
-    if rows then
-      return rows
-    end
-    local last = vim.list_slice(hs, 2)
-    last[#last + 1] = hs[1]
-    for _, room in ipairs({ false, width - 2 }) do
-      for cut = hs[1].act and vim.fn.strchars(hs[1].label) or 0, 0, -1 do
-        for _, brief in ipairs({ false, true }) do
-          rows = pack(short(hs, cut, room, brief)) or pack(short(last, cut, room, brief))
-          if rows then
-            return rows
-          end
-        end
-      end
-    end
-  end
-  local rows = #hs == 0 and {} or lay_out()
+  local rows = #hs == 0 and {} or best()
   while not rows do
     if #hs == 1 then
-      rows = { " " .. long(hs[1]) } -- cut where it is drawn
+      rows = { trunc(" " .. cell(hs[1], false, {}), width - 1) }
     else
       local least = 1
       for i, h in ipairs(hs) do
         least = h.keep < hs[least].keep and i or least
       end
       table.remove(hs, least)
-      rows = lay_out()
+      rows = best()
     end
   end
   return vim.tbl_map(function(row)
@@ -1453,7 +1444,7 @@ end
 
 --- True when there is room for a blank row between the title and the text.
 function M.has_gap(win)
-  return not valid_win(win) or vim.api.nvim_win_get_height(win) >= MIN_ROWS
+  return not valid_win(win) or vim.api.nvim_win_get_height(win) >= (win == M.plan_win and GAP_ROWS or MIN_ROWS)
 end
 
 function M.close_pins()

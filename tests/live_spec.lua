@@ -49,14 +49,14 @@ T.test("live: the change is text in the real buffer, and edits are noticed witho
   T.eq({ "", true }, { vim.bo[buf].buftype, vim.bo[buf].modifiable }, "a normal buffer: normal editing and syntax")
   T.eq("  return a + b", api.nvim_buf_get_lines(buf, 3, 4, false)[1])
   T.eq({ "4 + SherpaAdd", "4^ -return a - b SherpaDelete" }, drawn(buf), "added is green, removed is red and virtual")
-  T.eq(" CHANGE  :Sherpa accept accept the change ", badge())
-  T.ok(H.foot():find(":Sherpa: accept accept the change", 1, true), H.foot())
+  T.eq(" CHANGE  :Sherpa accept Accept change ", badge())
+  T.ok(H.foot():find(":Sherpa accept", 1, true), H.foot())
 
   H.edit(s, 4, 4, { "  return math.floor(a + b)" })
   H.edit(s, 1, 0, { "-- mine" })
   T.eq({ "1 + SherpaUserEdit", "5 + SherpaUserEdit", "5^ -return a - b SherpaDelete" }, drawn(buf), "edits of the user are orange")
-  T.eq(" YOUR EDIT  :Sherpa accept send your edits for review ", badge())
-  T.ok(H.foot():find(":Sherpa accept send your edits for review", 1, true) or H.foot():find(":Sherpa: accept send your edits for review", 1, true), H.foot())
+  T.eq(" YOUR EDIT  :Sherpa accept Review edits ", badge())
+  T.ok(H.foot():find(":Sherpa accept Review edits", 1, true) or H.foot():find(":Sherpa: accept Review edits", 1, true), H.foot())
   T.eq(ORIGINAL, H.read(dir .. "/calc.lua"), "disk is untouched")
 
   T.ok(s:accept())
@@ -65,7 +65,7 @@ T.test("live: the change is text in the real buffer, and edits are noticed witho
   T.ok(calls[#calls].prompt:find("+  return math.floor(a + b)", 1, true), "the review sees the edit")
   T.ok(H.log():find("math.floor changes behavior.", 1, true))
   T.eq({ "change", ORIGINAL }, { H.next(s), H.read(dir .. "/calc.lua") }, "the review applies nothing")
-  T.eq(" YOUR EDIT  :Sherpa accept accept your version ", badge())
+  T.eq(" YOUR EDIT  :Sherpa accept Accept edits ", badge())
 
   H.edit(s, 1, 1, { "-- mine!" })
   T.eq("review", H.next(s), "a further edit needs another review")
@@ -137,7 +137,7 @@ T.test("live: no way to write puts the change in the file before it is accepted"
     T.eq({ ORIGINAL, true }, { H.read(dir .. "/calc.lua"), vim.bo.modified }, how)
     T.eq(i, #refused(), how)
   end
-  T.ok(refused()[1].msg:find(":Sherpa accept: accept the change", 1, true), "it says what to do instead")
+  T.ok(refused()[1].msg:find(":Sherpa accept: Accept change", 1, true), "it says what to do instead")
   s.live.refused = 0
   local n = #refused()
   for _ = 1, 20 do
@@ -218,8 +218,8 @@ T.test("live: unsaved work of the user is not written, whatever they do with the
   H.idle()
 end)
 
-T.test("live: discard, stop, replan and both exits leave the original buffer behind", function()
-  for _, how in ipairs({ "discard", "replan", "stop", "keep", "nuke" }) do
+T.test("live: discard, stop and both exits leave the original buffer behind", function()
+  for _, how in ipairs({ "discard", "stop", "keep", "nuke" }) do
     local dir = H.fixture()
     vim.cmd.edit("calc.lua")
     local buf = api.nvim_get_current_buf()

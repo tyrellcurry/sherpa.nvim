@@ -38,14 +38,14 @@ T.test("tui: loading, a long plan, scrolling and focus on a real screen", functi
     end)
     t.see("the plan, with the commands and Status below it", function(rows)
       return find(rows, "○ 0. Plan, waiting for your approval")
-        and rows[last - 3] == "<leader>sa accept the plan | <leader>ss Focus chat" and rows[last - 2] == "<leader>sc Configure | <leader>sq exit" and rows[last - 1] == ""
+        and rows[last - 4] == "<leader>" and rows[last - 3] == "sa Accept plan | ss Focus chat" and rows[last - 2] == "sc Configure   | sq Exit" and rows[last - 1] == ""
         and not find(rows, "Commands")
         and rows[last]:find("^─ Status  ■ waiting for you: review the plan ──")
         and not find(rows, "||||")
     end)
     t.keys("<C-w>l<C-w>2jG")
     t.see("the last task above the pinned rows", function(rows)
-      local task, commands = find(rows, "21. Final Review"), find(rows, "<leader>sa accept the plan")
+      local task, commands = find(rows, "21. Final Review"), find(rows, "<leader>")
       return task and commands == task + 2 and blank_gaps(rows) and rows[last]:find("^━ Status  ■ waiting") and rows[last + 1] == "┃" and find(rows, "━ Overview ━ Demo ━━")
     end)
     t.keys("gg")

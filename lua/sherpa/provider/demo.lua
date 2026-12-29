@@ -1,6 +1,9 @@
 --- Canned script behind `provider = "fake"`: a full session without an agent or tokens.
---- It only ever proposes changes to sherpa_demo/greet.lua in the working directory.
+--- It only ever proposes changes in sherpa_demo/ in the working directory.
+local tasks = require("sherpa.tasks")
+
 local FILE = "sherpa_demo/greet.lua"
+local TESTS = "sherpa_demo/greet_spec.lua"
 
 --- What a chat message is about. A real agent understands it, this only looks at a few words.
 --- @return string kind, string|nil feedback
@@ -8,6 +11,10 @@ local function read_message(extra)
   local text, can = extra.question, extra.types
   if text:find("?", 1, true) then
     return "ask"
+  elseif can.plan_update and text:lower():find("%f[%w]tests?%f[%W]") then
+    return "tests"
+  elseif can.replan and text:lower():find("start over", 1, true) then
+    return "start over"
   elseif can.discard and (text:lower():find("discard", 1, true) or text:lower():find("drop", 1, true)) then
     return "discard"
   elseif can.discard == "change" then
@@ -30,6 +37,24 @@ return function(request)
   end
   if kind == "discard" then
     return { delay = delay, response = { type = "discard" } }
+  end
+
+  if kind == "tests" then
+    return {
+      delay = delay,
+      response = { type = "plan_update", summary = "Nothing covers the module yet.", steps = { { title = "Update tests", detail = "Cover greet in `" .. TESTS .. "`" } } },
+    }
+  elseif kind == "start over" then
+    return {
+      delay = delay,
+      response = {
+        type = "replan",
+        asked = true,
+        reason = "You asked to start over",
+        summary = "The same module, step by step.",
+        steps = { { title = "Write greet", detail = "One function" }, { title = "Write farewell", detail = "Next to it" } },
+      },
+    }
   end
 
   if kind == "plan" or kind == "replan" then
@@ -97,6 +122,22 @@ return function(request)
                 .. "\"\nend\n\nreturn M\n",
             },
           },
+        },
+      }
+    end
+    local at, step = tasks.open_step(s.plan)
+    if step and step.title == tasks.TESTS and not vim.uv.fs_stat(s.root .. "/" .. TESTS) then
+      return {
+        delay = delay,
+        response = {
+          type = "change",
+          step = at,
+          step_complete = true,
+          title = "Cover the greeting",
+          explanation = "One check of `greet`. Run it with `nvim -l`.",
+          file = TESTS,
+          create = true,
+          content = note .. 'local M = dofile("' .. FILE .. '")\n\nassert(M.greet("you") == "Hello, you' .. bang .. '")\n',
         },
       }
     end

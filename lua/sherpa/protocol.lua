@@ -33,6 +33,16 @@ The steps are the full scope and the user sees all of them before anything is ch
 - List only work that is still to do. If the code already does what the goal asks, also in uncommitted edits, say so in the summary and do not invent a step for it. "steps" may be empty.
 - Do not list planning, approval or a final review. The editor always adds "Final Review" as the last step.
 Usually 1 to 3 steps are enough.]],
+  plan_update = [[
+{"type":"plan_update","summary":"one short sentence: why. The editor names the steps itself","steps":[{"title":"action label of 2 to 4 words","detail":"what is new, with the files, and why"}],"remove":[]}
+- "steps" has only what is new. Do not send the other steps again: they all stay, and so do the finished ones, the current one and the change under review.
+- To add to a step that is not started, send its title with only what is new in the detail. For more work on a step that is started or done, also set "more":true: it becomes a step of its own.
+- Put all test work in one step titled "Update tests". The editor keeps "Final Review" last, so never list it.
+- "before":"title of a later step" gives a new step its place, only when the user asked for one.
+- "remove" has the titles of steps that are not started, only when the user asked to drop them. A title in both "remove" and "steps" is replaced.]],
+  replan = [[
+{"type":"replan","asked":<true only when the user asked to start over or for a new plan>,"reason":"one short sentence: why the plan does not hold any more","summary":"one short sentence","steps":[{"title":"...","detail":"..."}]}
+"steps" is the whole plan for the work that is left.]],
   change = [[
 One of:
 {"type":"change","step":<plan step number>,"step_complete":<true only when accepting this change finishes everything in that step>,"title":"short title","explanation":"one or two short sentences: why, and what to look at","file":"path relative to the working directory","edits":[{"search":"exact existing text","replace":"new text"}]}
@@ -101,8 +111,8 @@ local function accepted_text(s)
   local lines = {}
   for _, a in ipairs(s.accepted) do
     lines[#lines + 1] = string.format(
-      "- step %d: %s (%s)%s",
-      a.step,
+      "- %s%s (%s)%s",
+      a.step and string.format("step %d: ", a.step) or "",
       a.title,
       a.rel,
       a.user_edited and " [user edited the proposal before accepting]" or ""
@@ -231,7 +241,12 @@ local function chat_task(s, extra)
   elseif can.change then
     rule("A clear request for how to do the next change: send that change.", FORMATS.change)
   end
-  if s.state == "plan_review" then
+  if can.replan then
+    rule("A clear request that adds to the work, or changes or drops steps that are not started, such as tests or docs: "
+      .. "send only that as an update of the accepted plan. Work goes on where it is. If the plan already has it, say so with \"answer\".", FORMATS.plan_update)
+    rule("The user clearly asks to start over, or what they say makes the accepted scope itself wrong: propose another plan. "
+      .. "The editor asks the user before it replaces anything. Work that is only added is never a reason for this.", FORMATS.replan)
+  elseif s.state == "plan_review" then
     rule("A clear request for a different plan: send the whole plan again with that request in it.", FORMATS.plan)
   else
     rule("A clear request that changes what is to be done, or adds to it, beyond a single change: send a plan for the remaining work. "
@@ -283,6 +298,7 @@ function task_for(s, kind, extra)
     end
   elseif kind == "replan" then
     task = "The user wants to replan the remaining work. Steps marked done stay done. "
+      .. "A change that was under review is not applied. "
       .. "Produce a new plan for the remaining work only."
     if extra.reason and extra.reason ~= "" then
       task = task .. "\nReason given: " .. extra.reason
@@ -382,6 +398,14 @@ local function is_str(v)
   return type(v) == "string" and v ~= ""
 end
 
+local function check_steps(obj)
+  for _, step in ipairs(obj.steps) do
+    if type(step) ~= "table" or not is_str(step.title) then
+      return "plan step without a title"
+    end
+  end
+end
+
 local function check_decision(obj)
   if not is_str(obj.question) then
     return "decision without a question"
@@ -426,11 +450,18 @@ function M.validate(kind, obj, extra)
     elseif #obj.steps == 0 and not is_str(obj.summary) then
       return "plan without steps does not say why"
     end
-    for _, step in ipairs(obj.steps) do
-      if type(step) ~= "table" or not is_str(step.title) then
-        return "plan step without a title"
-      end
+    return check_steps(obj)
+  elseif t == "plan_update" then
+    obj.steps = type(obj.steps) == "table" and obj.steps or {}
+    obj.remove = type(obj.remove) == "table" and vim.tbl_filter(is_str, obj.remove) or {}
+    return check_steps(obj)
+  elseif t == "replan" then
+    if type(obj.steps) ~= "table" or #obj.steps == 0 then
+      return "replan without steps"
+    elseif not is_str(obj.reason) then
+      return "replan without a reason"
     end
+    return check_steps(obj)
   elseif t == "decision" then
     return check_decision(obj)
   elseif t == "change" then

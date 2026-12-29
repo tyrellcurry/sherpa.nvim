@@ -63,11 +63,11 @@ T.test("keys: a mapping of the user is never replaced or removed, whenever it wa
   keys(" sa")
   T.eq({ { "sa" }, "plan_review" }, { ran, s.state })
   T.eq({ "n <leader>sa" }, sherpa_keys.skipped)
-  T.ok(H.foot():find(":Sherpa accept accept the plan", 1, true), "the command is shown for it")
+  T.ok(H.foot():find(":Sherpa accept", 1, true), "the command is shown for it")
   -- Mapped by the user while the session is open.
   vim.keymap.set("n", "<leader>sq", "<Nop>", { desc = "later" })
   s:refresh()
-  T.ok(H.foot():find(":Sherpa exit exit", 1, true))
+  T.ok(H.foot():find(":Sherpa exit", 1, true))
   s:stop()
   T.eq({ "mine", "later" }, { vim.fn.maparg("<leader>sa", "n", false, true).desc, vim.fn.maparg("<leader>sq", "n", false, true).desc })
   local text = H.health()

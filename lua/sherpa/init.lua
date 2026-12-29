@@ -182,6 +182,9 @@ function M.accept()
   elseif act and act.id == "next" then
     return s:next()
   elseif act and act.id == "confirm" then
+    if s.confirm == "replan" then
+      return M.replace_plan()
+    end
     return M.discard()
   end
   return s:accept()
@@ -285,15 +288,46 @@ function M.exit(choice)
 end
 
 --- Ask before something is thrown away.
-local function confirm(s, title, lines, yes, fn)
-  require("sherpa.input").confirm({ title = title, lines = lines, yes = yes }, function()
-    if active() == s then
-      fn()
+--- @param no function|nil
+local function confirm(s, title, lines, yes, fn, no)
+  local function live(f)
+    return f and function()
+      if active() == s then
+        f()
+      end
     end
-  end)
+  end
+  require("sherpa.input").confirm({ title = title, lines = lines, yes = yes }, live(fn), live(no))
 end
 
 local YOUR_EDITS = "! Your edits to the change are not accepted and will be lost."
+
+--- Ask whether the plan that the agent offers replaces the accepted one, and say what that costs.
+function M.replace_plan()
+  local s = need_session()
+  if not s then
+    return
+  elseif not s.offer or s.busy then
+    return s:replace_plan() -- it says why not
+  end
+  require("sherpa.live").sync(s)
+  local offer = s.offer
+  local lines = { offer.reason, "" }
+  vim.list_extend(lines, s:offer_costs())
+  if s.proposal and s.proposal.user_edited then
+    lines[#lines + 1] = YOUR_EDITS
+  end
+  lines[#lines + 1] = "Finished tasks and accepted changes stay. You review the new plan before it is used."
+  confirm(s, "Replace the plan?", lines, "Replace plan", function()
+    if s.offer == offer then
+      s:replace_plan()
+    end
+  end, function()
+    if s.offer == offer then
+      s:keep_plan()
+    end
+  end)
+end
 
 --- @param sure boolean|nil the user has confirmed it. Without it only edits of theirs are asked about.
 function M.discard(sure)
@@ -304,7 +338,7 @@ function M.discard(sure)
   require("sherpa.live").sync(s)
   local p = s.state == "change_review" and s.proposal
   local edited = p and p.user_edited and not util.lines_equal(p.new_lines, p.base_lines)
-  if sure or not (s.confirm or edited) or s.busy then
+  if sure or s.confirm == "replan" or not (s.confirm or edited) or s.busy then
     return s:discard()
   end
   local lines = { p and ("Discard the change \"" .. p.title .. "\"? The file stays as it was before it.") or "Discard the plan? Nothing was applied from it." }
@@ -323,8 +357,10 @@ function M.replan(reason)
   end
   prompt("Agent: why replan? (may be empty)", reason, function(text)
     require("sherpa.live").sync(s)
-    if s.proposal and s.proposal.user_edited and not s.busy then
-      return confirm(s, "Plan again?", { "The change under review is dropped for a new plan.", YOUR_EDITS }, "Plan again", function()
+    if s.proposal and not s.busy then
+      local lines = { string.format("The open change \"%s\" stays until you accept the new plan, and is dropped then.", s.proposal.title) }
+      lines[2] = s.proposal.user_edited and YOUR_EDITS or nil
+      return confirm(s, "Plan again?", lines, "Plan again", function()
         s:replan(text)
       end)
     end

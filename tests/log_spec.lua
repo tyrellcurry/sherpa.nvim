@@ -524,11 +524,11 @@ T.test("outcomes: a decision is one message with its options, and guidance is in
   T.ok(H.log():find("  I need a decision before going on: Style?\n  1. A: plain\n  2. B", 1, true))
   s:decide(1)
   H.idle()
-  T.ok(H.foot():find("paused: continue or replan", 1, true) and H.foot():find("<leader>sa continue", 1, true))
+  T.ok(H.foot():find("paused: continue or replan", 1, true) and H.foot():find("sa Continue", 1, true))
   s:next()
   H.idle()
   H.edit(s, 4, 4, { "  return b + a" })
-  T.ok(H.foot():find("your edits need a review", 1, true) and H.foot():find("a send your edits for review", 1, true))
+  T.ok(H.foot():find("your edits need a review", 1, true) and H.foot():find("sa Review edits", 1, true))
 end)
 
 -- What the user did ------------------------------------------------------------------------
