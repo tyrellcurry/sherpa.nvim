@@ -248,10 +248,32 @@ the Overview says what the next one uses. The new agent gets the same context
 as the one before it: the goal, the plan, what was said and decided, and the
 change under review with your edits.
 
-"CLI default" passes no flag: your CLI uses the model and the effort it is
-configured with. "Other model ID" takes any model. The models of Codex, and
-the efforts of each, come from the list its CLI keeps in $CODEX_HOME or
-~/.codex.
+The models are of three kinds, and what you choose is saved and passed on as
+it is:
+
+    CLI default      no flag. Your CLI uses the model and the effort it is
+                     configured with, which can be the default of your
+                     organization
+    claude-opus-5-6  a version. Choose one to stay on it until you change it
+    opus             an alias of Claude Code, which has a note in the list.
+                     The CLI picks the version when it runs, so another
+                     version of the CLI or another login can pick another
+                     model. It can also go on with an older one when the
+                     newest is refused
+
+"Other model ID" takes any model.
+
+                                                              *sherpa-models*
+The versions, and the efforts of each, come from the lists that the CLIs keep
+for your login: of Claude in cache/model-catalog in $CLAUDE_CONFIG_DIR or
+~/.claude, of Codex in $CODEX_HOME or ~/.codex. Sherpa only reads them. It
+starts no CLI and asks no server, so a list is as old as the last time your
+CLI has updated it, and after a change of login it can be the one of the login
+before. Without a list Claude has the versions that Sherpa knows, some of which
+your login may not have, and for Codex you type the ID. Whether a model runs is
+only known when it does: if not, Chat has the error of the CLI.
+
+To see what an alias stands for now, type /model in Claude Code.
 
 "Set as default" saves the selection for every new session in every project,
 in `stdpath("state")/sherpa/settings.json`. It wins over setup(). Turn it off
@@ -356,8 +378,10 @@ An adapter has one of `parser` and `run`, and the rest if it needs it:
               first is the one that is passed, and all of them are replaced
               when the user has one in `cmd`. Leave them out if your `cmd` or
               `run` reads `request.model`. `values` are the models to offer, a
-              list or a function `values(opts)`. Any other can be typed.
-              Without `model` none can be chosen
+              list or a function `values(opts)`. One of them is a string, or
+              `{ id = "grey", note = "the calm one" }` to say something next
+              to it. Any other can be typed. Without `model` none can be
+              chosen
     effort    the same. Only what is in `values` can be chosen, a list or a
               function `values(model, opts)`, where the model can be nil
 
