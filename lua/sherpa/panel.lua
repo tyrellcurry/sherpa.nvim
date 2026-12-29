@@ -13,6 +13,7 @@ local motion = require("sherpa.motion")
 local nav = require("sherpa.nav")
 local proposal = require("sherpa.proposal")
 local settings = require("sherpa.settings")
+local util = require("sherpa.util")
 local wrap = require("sherpa.wrap")
 
 local M = {}
@@ -31,6 +32,10 @@ M.meta = {} -- log line number -> { file = ... }
 M.drawn = {} -- log line number -> how the line is painted, see paint_line
 M.unseen = false
 M.owed = false -- whether something new waits to be shown, see M.show_latest
+M.strays = {} -- windows that were split off from a section -> the width the user chose before
+M.last_width, M.last_height = nil, nil -- see M.remember_size
+M.held_width = nil -- what the width was before another window opened or closed, see hold_width
+M.moving = false -- while they are moved to the code, see M.put_back
 
 local ICON = { done = "✓", active = "▶", pending = "○" }
 local LOG_HL = {
@@ -55,6 +60,7 @@ local RULE = string.rep("─", 400)
 local EDGE = 1
 local AUGROUP = "SherpaPanel"
 local FRAME_MS = 120 -- one frame of the loading bar
+local HOLD_MS = 50 -- within which the sizes change after a window opened or closed
 local SHARE = 0.4 -- of the height of the sidebar, for the Overview
 -- The title, two rows of tasks, three of commands and Status.
 local MIN_ROWS = 7
@@ -82,6 +88,52 @@ end
 --- True while that goes on in Chat, where a cursor that moves would change its outcome.
 local function occupied()
   return vim.api.nvim_get_current_win() == M.log_win and selecting()
+end
+
+--- The window and the buffer of every section, Chat first.
+local function sections()
+  return {
+    { M.log_win or -1, M.log_buf },
+    { M.input_win or -1, M.message and M.message.buf },
+    { M.plan_win or -1, M.plan_buf },
+  }
+end
+
+--- A section stays one while something else is shown in it, and a file that was split off from
+--- one is not where it belongs yet: see M.put_back.
+function nav.is_pane(win)
+  return M.strays[win] ~= nil or vim.iter(sections()):any(function(s)
+    return s[1] == win
+  end)
+end
+
+--- Whether a window is in the part of the screen that has the sections.
+local function in_column(win)
+  local function wins(node)
+    if node[1] == "leaf" then
+      return { node[2] }
+    end
+    return vim.iter(node[2]):map(wins):flatten():totable()
+  end
+  local tab = vim.api.nvim_win_get_tabpage(M.log_win)
+  if vim.api.nvim_win_get_tabpage(win) ~= tab then
+    return false
+  end
+  local node = vim.fn.winlayout(vim.api.nvim_tabpage_get_number(tab))
+  while node do
+    local inside = wins(node)
+    if not vim.tbl_contains(inside, win) then
+      return false
+    end
+    -- Smaller, as long as all of the sections are in it.
+    node = node[1] ~= "leaf" and vim.iter(node[2]):find(function(n)
+      local has = wins(n)
+      return vim.iter(sections()):all(function(s)
+        return not valid_win(s[1]) or vim.tbl_contains(has, s[1])
+      end)
+    end)
+  end
+  return true
 end
 
 local function is_bottom()
@@ -439,13 +491,53 @@ local function sidebar_width()
   return math.max(24, math.min(want, math.floor(vim.o.columns * 0.5)))
 end
 
+function nav.code_width()
+  return M.is_open() and not is_bottom() and math.max(1, vim.o.columns - sidebar_width() - 1) or nil
+end
+
 --- Keep the width the user chose. Without code next to it the sidebar is as wide as
 --- the screen, which nobody chose.
 local function remember_width()
-  if valid_win(M.log_win) and not is_bottom() then
+  if valid_win(M.log_win) and not is_bottom() and not next(M.strays) then
     local width = vim.api.nvim_win_get_width(M.log_win)
     M.width = width < vim.o.columns and width or M.width
   end
+end
+
+--- The size of the sidebar while nothing of the code is in it.
+function M.remember_size()
+  if not next(M.strays) then
+    M.last_width, M.last_height = vim.api.nvim_win_get_width(M.log_win), vim.api.nvim_win_get_height(M.plan_win)
+  end
+end
+
+--- Another window opens or closes: what that does to the width of the sidebar is not a choice.
+--- 'winfixwidth' does not prevent it for a window right next to it.
+local function hold_width(win)
+  if not M.is_open() or is_bottom() or M.moving or M.held_width or vim.api.nvim_win_get_config(win).relative ~= "" then
+    return
+  elseif vim.api.nvim_win_get_tabpage(win) == vim.api.nvim_win_get_tabpage(M.log_win) then
+    -- With no code next to it the sidebar had the width of the screen.
+    local width = M.last_width < vim.o.columns and M.last_width or sidebar_width()
+    local held = { width, vim.o.columns }
+    M.held_width = held
+    -- It may not change any size, and the next one to do that is the user.
+    vim.defer_fn(function()
+      if M.held_width == held then
+        M.held_width = nil
+      end
+    end, HOLD_MS)
+  end
+end
+
+--- Give the columns back that the sidebar got or lost by that.
+local function release_width()
+  local held = M.held_width
+  M.held_width = nil
+  if held and held[2] == vim.o.columns and not next(M.strays) and vim.api.nvim_win_get_width(M.log_win) ~= held[1] then
+    vim.api.nvim_win_set_width(M.log_win, held[1])
+  end
+  M.remember_size()
 end
 
 --- Open the window of the Message box, between Chat and the Overview. Without a session there
@@ -502,6 +594,8 @@ function M.open()
   M.layout()
   M.place_pins()
   M.paint()
+  M.held_width = nil
+  M.remember_size()
 
   local group = vim.api.nvim_create_augroup(AUGROUP, { clear = true })
   vim.api.nvim_create_autocmd("WinEnter", {
@@ -538,6 +632,7 @@ function M.open()
     group = group,
     callback = function()
       if M.is_open() and not M.rendering then
+        release_width()
         remember_width()
         local follow = M.following()
         M.fit()
@@ -550,7 +645,7 @@ function M.open()
         end
         if follow then
           M.to_tail()
-        else
+        elseif vim.api.nvim_win_get_buf(M.log_win) == M.log_buf then
           restore()
           M.settle(M.log_win, true)
         end
@@ -594,14 +689,33 @@ function M.open()
       end
     end),
   })
-  -- The pinned rows go with their window: not over a file that was opened in it, and not
-  -- on their own when it is closed.
-  vim.api.nvim_create_autocmd("BufWinEnter", {
+  -- A split of a section, which is a copy of it until something else is opened there.
+  vim.api.nvim_create_autocmd("WinNew", {
     group = group,
     callback = function()
-      if valid_win(M.input_win) and not box_win() then
-        vim.schedule(M.take_back)
+      local win = vim.api.nvim_get_current_win()
+      hold_width(win)
+      if not M.moving and vim.api.nvim_win_get_config(win).relative == "" and not nav.is_pane(win) and nav.is_pane(vim.fn.win_getid(vim.fn.winnr("#"))) and in_column(win) then
+        M.strays[win] = M.width or false
       end
+    end,
+  })
+  -- Where Chat is, for when it is back after something else was opened in its window.
+  vim.api.nvim_create_autocmd("BufLeave", {
+    group = group,
+    buffer = M.log_buf,
+    callback = function()
+      if vim.api.nvim_get_current_win() == M.log_win then
+        remember()
+      end
+    end,
+  })
+  -- The pinned rows go with their window: not over a file that was opened in it, and not
+  -- on their own when it is closed.
+  vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
+    group = group,
+    callback = function()
+      M.look_after()
       M.place_pins()
       M.paint()
     end,
@@ -610,6 +724,8 @@ function M.open()
     group = group,
     callback = function(ev)
       local win = tonumber(ev.match)
+      M.strays[win] = nil
+      hold_width(win)
       if win == M.plan_win or win == M.log_win then
         M.close_pins()
       elseif win == M.input_win then
@@ -645,7 +761,7 @@ function M.code_win()
   if valid_win(nav.last_win) and nav.is_code_win(nav.last_win) then
     return nav.last_win
   end
-  return nav.editor_win()
+  return nav.work_win() or nav.editor_win()
 end
 
 local function close_wins(wins)
@@ -679,17 +795,19 @@ end
 
 --- Hide the sidebar. The session goes on.
 function M.close()
+  M.put_back()
   remember_width()
   pcall(vim.api.nvim_del_augroup_by_name, AUGROUP)
   M.close_pins()
   if box_win() then
     M.message.cursor = vim.api.nvim_win_get_cursor(M.input_win)
   end
-  -- A sidebar window the user opened a file in is theirs now.
+  -- One with something in it that could not be moved to the code is the user's now.
   close_wins(vim.tbl_filter(function(w)
     return valid_win(w) and nav.is_sherpa_buf(vim.api.nvim_win_get_buf(w))
   end, { M.input_win or -1, M.plan_win or -1, M.log_win or -1 }))
   M.plan_win, M.log_win, M.input_win, M.view = nil, nil, nil, nil
+  M.strays = {}
   M.tops, M.pushed, M.held, M.tall, M.owed = {}, {}, nil, false, false
 end
 
@@ -718,9 +836,10 @@ end
 
 --- Move into the Chat log, also from another tab.
 function M.focus()
-  if M.is_open() and vim.api.nvim_win_get_buf(M.log_win) ~= M.log_buf then
-    M.close() -- a file was opened in its window, which is the user's now
+  if M.is_open() then
+    vim.api.nvim_set_current_tabpage(vim.api.nvim_win_get_tabpage(M.log_win))
   end
+  M.put_back()
   M.open()
   vim.api.nvim_set_current_win(M.log_win)
   vim.cmd.stopinsert()
@@ -1612,37 +1731,170 @@ function M.settle_message(scrolled)
   end)
 end
 
---- Another file was opened in the window of the Message box, by a picker or a command. It
---- belongs in the code window, and the box stays.
-function M.take_back()
-  local win = M.input_win
-  if not valid_win(win) or box_win() or not (M.message and valid_buf(M.message.buf)) then
-    return
-  end
-  local buf, cursor = vim.api.nvim_win_get_buf(win), vim.api.nvim_win_get_cursor(win)
+-- What is opened in the sidebar ---------------------------------------------------
+-- The sections are ordinary windows, so a picker or a command can show a file in one of them. It
+-- takes the first window it finds when there is no file in view, as over a dashboard. The option
+-- 'winfixbuf' would only make that an error, and the file would not be opened at all. So it
+-- goes to the code, as soon as whoever opened it is done, and the section gets its buffer back.
+
+--- Show the buffer that was opened in `win` in the code.
+--- @return boolean done
+local function to_code(win)
+  local buf, at = vim.api.nvim_win_get_buf(win), vim.api.nvim_win_get_cursor(win)
   local focused = vim.api.nvim_get_current_win() == win
-  vim.api.nvim_win_set_buf(win, M.message.buf)
-  style(win, true)
-  M.fit()
-  if nav.is_sherpa_buf(buf) then
+  local ok, code = pcall(nav.editor_win, buf)
+  if not ok then
+    return false
+  end
+  -- In a window that has it already the cursor only moves when a line was asked for, and not to
+  -- where Neovim puts it by itself.
+  local default = vim.api.nvim_win_call(win == M.plan_win and M.log_win or M.plan_win, function()
+    return vim.fn.getbufinfo(buf)[1].lnum
+  end)
+  local there = vim.api.nvim_win_get_buf(code) == buf
+  if not there and not pcall(vim.api.nvim_win_set_buf, code, buf) then
+    return false
+  end
+  if not there or (at[1] ~= 1 and at[1] ~= default) then
+    pcall(vim.api.nvim_win_set_cursor, code, at)
+  end
+  if focused then
+    vim.api.nvim_set_current_win(code)
+    if vim.api.nvim_get_mode().mode:find("^[iR]") then
+      vim.cmd.stopinsert() -- what was typed was a message
+    end
+  end
+  return true
+end
+
+--- Move a window that was split off from a section next to the code.
+local function move_stray(win)
+  local width = M.strays[win]
+  local list = vim.bo[vim.api.nvim_win_get_buf(win)].buftype == "quickfix"
+  local height = vim.api.nvim_win_get_height(win)
+  local by = nav.work_win()
+  if by then
+    local parent
+    local function find(node)
+      for _, n in ipairs(node[1] ~= "leaf" and node[2] or {}) do
+        if n[1] == "leaf" and n[2] == win then
+          parent = node[1]
+        end
+        find(n)
+      end
+    end
+    find(vim.fn.winlayout(vim.api.nvim_tabpage_get_number(vim.api.nvim_win_get_tabpage(win))))
+    local vertical = parent == "row"
+    vim.fn.win_splitmove(win, by, { vertical = vertical, rightbelow = list or (vertical and vim.o.splitright) or (not vertical and vim.o.splitbelow) })
+    -- Those were of the section.
+    setlocal(win).winfixwidth = false
+    setlocal(win).winfixheight = list
+    if list then
+      pcall(vim.api.nvim_win_set_height, win, height)
+    end
+  elseif to_code(win) then
+    vim.api.nvim_win_close(win, true)
+  end
+  M.strays[win] = nil
+  M.width = width or nil
+end
+
+--- What is shown in a section and does not belong there, and what was split off from one.
+--- In another tab they stay until the user is there.
+--- @return table[] sections, integer[] strays
+local function intruders()
+  local taken, strays = {}, {}
+  if M.is_open() and vim.api.nvim_win_get_tabpage(M.log_win) == vim.api.nvim_get_current_tabpage() then
+    for _, s in ipairs(sections()) do
+      if valid_win(s[1]) and valid_buf(s[2]) and vim.api.nvim_win_get_buf(s[1]) ~= s[2] then
+        taken[#taken + 1] = s
+      end
+    end
+    for win in pairs(M.strays) do
+      if not valid_win(win) then
+        M.strays[win] = nil
+      elseif not nav.is_sherpa_buf(vim.api.nvim_win_get_buf(win)) then
+        strays[#strays + 1] = win
+      end
+    end
+  end
+  return taken, strays
+end
+
+local function put_back(taken, strays)
+  local width, moved = vim.api.nvim_win_get_width(M.log_win), false
+  for _, win in ipairs(strays) do
+    if in_column(win) then
+      move_stray(win)
+      moved = true
+    else
+      M.strays[win] = nil -- it was moved
+    end
+  end
+  for _, s in ipairs(taken) do
+    local win, buf = s[1], vim.api.nvim_win_get_buf(s[1])
+    -- First where it goes to: some buffers are wiped as soon as no window has them.
+    local ok = nav.is_sherpa_buf(buf) or to_code(win)
+    vim.api.nvim_win_set_buf(win, s[2])
+    if not ok then
+      util.notify("Agent: there is no room to show " .. vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t"), vim.log.levels.WARN)
+    end
+    style(win, win ~= M.plan_win)
+    if win == M.log_win then
+      if M.view and M.view.lnum < vim.api.nvim_buf_line_count(M.log_buf) then
+        restore()
+      else
+        M.to_tail()
+      end
+    end
+  end
+  -- A new window for the code took its room from the sidebar.
+  if is_bottom() then
+    vim.api.nvim_win_set_height(M.plan_win, M.last_height)
+  elseif moved or vim.api.nvim_win_get_width(M.log_win) ~= width then
+    vim.api.nvim_win_set_width(M.log_win, (moved or width >= vim.o.columns) and sidebar_width() or width)
+  end
+end
+
+--- Give every section its own buffer again, and what was opened there a window in the code.
+function M.put_back()
+  local taken, strays = intruders()
+  if M.moving or #taken + #strays == 0 then
     return
   end
-  local code = nav.editor_win(buf)
-  if pcall(vim.api.nvim_win_set_buf, code, buf) then
-    pcall(vim.api.nvim_win_set_cursor, code, cursor)
-    if focused then
-      vim.api.nvim_set_current_win(code)
-    end
+  M.moving = true
+  local ok, err = xpcall(put_back, debug.traceback, taken, strays)
+  M.moving = false
+  if not ok then
+    error(err, 0)
+  end
+  M.layout()
+  M.fit()
+  if M.last then
+    M.render(M.last)
+  end
+end
+
+--- See to it that what was opened in the sidebar gets to the code.
+function M.look_after()
+  local taken, strays = intruders()
+  if not M.looking and #taken + #strays > 0 then
+    M.looking = true
+    vim.schedule(function()
+      M.looking = false
+      M.put_back()
+    end)
   end
 end
 
 --- Go to the Message box, and open it when it is not there.
 --- @return boolean whether there is one
 function M.focus_message()
-  M.open()
-  if valid_win(M.input_win) and not box_win() then
-    M.take_back()
+  if M.is_open() then
+    vim.api.nvim_set_current_tabpage(vim.api.nvim_win_get_tabpage(M.log_win))
   end
+  M.put_back()
+  M.open()
   local win = box_win()
   if win then
     vim.api.nvim_set_current_win(win)
@@ -1852,6 +2104,7 @@ end
 function M.render(s)
   ensure_bufs()
   M.last = s
+  M.look_after() -- also after a command that ran without events
   local typing = M.typing_mode()
   if M.typing ~= typing then
     M.typing = typing

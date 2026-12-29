@@ -5,6 +5,15 @@ local M = {}
 M.stack = {}
 M.last_win = nil -- the code window that was left last, kept by the sidebar
 
+--- True for a window of the sidebar, whatever it shows right now. The sidebar sets it.
+function M.is_pane(_)
+  return false
+end
+
+--- How wide a window for the code is next to a sidebar that has the screen for itself, or nil
+--- when it goes above. The sidebar sets it.
+function M.code_width() end
+
 function M.reset()
   M.stack = {}
 end
@@ -18,7 +27,7 @@ function M.is_code_win(win)
   if not vim.api.nvim_win_is_valid(win) then
     return false
   end
-  if vim.api.nvim_win_get_config(win).relative ~= "" then
+  if vim.api.nvim_win_get_config(win).relative ~= "" or M.is_pane(win) then
     return false
   end
   return not M.is_sherpa_buf(vim.api.nvim_win_get_buf(win))
@@ -29,47 +38,49 @@ local function has_file(win)
   return M.is_code_win(win) and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
 end
 
---- The window the user works in, also while the cursor is in the sidebar or in a dialog.
---- @return integer|nil win
-local function work_win()
+-- Dashboards and the listing of a directory. Not a terminal, a list or a help page.
+local STAND_IN = { nofile = true, nowrite = true, acwrite = true }
+
+--- True for a window that a file can take the place of. Not a file tree, which has a fixed width.
+local function is_stand_in(win)
+  local type = vim.bo[vim.api.nvim_win_get_buf(win)].buftype
+  return STAND_IN[type] and not vim.wo[win].winfixwidth and not vim.wo[win].winfixheight
+end
+
+--- Whether another buffer can be shown in a window, without a question about unsaved text.
+local function can_switch(win)
+  if vim.wo[win].winfixbuf or vim.wo[win].previewwindow then
+    return false
+  end
+  local buf = vim.api.nvim_win_get_buf(win)
+  local hide = vim.bo[buf].bufhidden
+  return not vim.bo[buf].modified
+    or vim.bo[buf].buftype == "nofile"
+    or hide == "hide"
+    or (hide == "" and vim.o.hidden)
+    or #vim.fn.win_findbuf(buf) > 1
+end
+
+--- The windows with the user's own work, the one they use first.
+local function code_wins()
   local wins = vim.api.nvim_tabpage_list_wins(0)
   local first = { vim.api.nvim_get_current_win() }
   if M.last_win and vim.tbl_contains(wins, M.last_win) then
     first[2] = M.last_win
   end
-  first[#first + 1] = vim.fn.win_getid(vim.fn.winnr("#"))
-  for _, list in ipairs({ first, wins }) do
-    for _, w in ipairs(list) do
-      if M.is_code_win(w) then
-        return w
-      end
-    end
-  end
+  local before = vim.fn.win_getid(vim.fn.winnr("#"))
+  first[#first + 1] = before ~= 0 and before or nil -- 0 would be the current window
+  return vim.tbl_filter(M.is_code_win, vim.list_extend(first, wins))
 end
 
---- Pick the window used to show code: never a float, the panel or a Sherpa scratch window.
-function M.editor_win(prefer_buf)
-  local wins = vim.api.nvim_tabpage_list_wins(0)
-  local here = vim.api.nvim_get_current_win()
-  if prefer_buf then
-    if M.is_code_win(here) and vim.api.nvim_win_get_buf(here) == prefer_buf then
-      return here
-    end
-    for _, w in ipairs(wins) do
-      if M.is_code_win(w) and vim.api.nvim_win_get_buf(w) == prefer_buf then
-        return w
-      end
-    end
-  end
-  local win = work_win()
-  if win and not has_file(win) then
-    -- Leave a terminal or a list alone when there is a window with a file.
-    win = vim.iter(wins):find(has_file) or win
-  end
-  if win then
-    return win
-  end
-  -- Only Sherpa is left in this tab: bring back the file that was used last.
+--- The window the user works in, also while the cursor is in the sidebar or in a dialog.
+--- @return integer|nil win
+function M.work_win()
+  return code_wins()[1]
+end
+
+--- The file that was used last, for a tab that only has Sherpa left.
+local function last_file()
   local files = vim.tbl_filter(function(b)
     return b.name ~= "" and vim.bo[b.bufnr].buftype == ""
   end, vim.fn.getbufinfo({ buflisted = 1 }))
@@ -79,15 +90,53 @@ function M.editor_win(prefer_buf)
     end
     return a.bufnr > b.bufnr
   end)
-  local buf = files[1] and files[1].bufnr or vim.api.nvim_create_buf(true, false)
-  return vim.api.nvim_open_win(buf, false, { split = "above", win = -1 })
+  return files[1] and files[1].bufnr or vim.api.nvim_create_buf(true, false)
+end
+
+--- Make a window for `buf` next to the one the user works in, or next to the sidebar.
+local function new_win(buf)
+  local by = M.work_win()
+  if not by then
+    local width = M.code_width()
+    local win = vim.api.nvim_open_win(buf or last_file(), false, { split = width and "left" or "above", win = -1 })
+    if width then
+      vim.api.nvim_win_set_width(win, width)
+    end
+    return win
+  end
+  local split = has_file(by) and vim.o.splitbelow and "below" or "above"
+  if vim.wo[by].winfixwidth then
+    split = "right" -- of a file tree
+  end
+  return vim.api.nvim_open_win(buf or vim.api.nvim_win_get_buf(by), false, { split = split, win = by })
+end
+
+--- Pick the window used to show code: never a float, the sidebar or another Sherpa window. Where
+--- there is none that can show something else, it is made, with `prefer_buf` in it.
+function M.editor_win(prefer_buf)
+  local wins = code_wins()
+  if prefer_buf then
+    for _, w in ipairs(wins) do
+      if vim.api.nvim_win_get_buf(w) == prefer_buf then
+        return w
+      end
+    end
+  end
+  for _, suits in ipairs({ has_file, is_stand_in }) do
+    for _, w in ipairs(wins) do
+      if suits(w) and can_switch(w) then
+        return w
+      end
+    end
+  end
+  return new_win(prefer_buf)
 end
 
 --- Where the user is in their code right now, to detect whether they moved while the agent
 --- worked. The sidebar does not count: reading Chat is not going somewhere else, and its
 --- cursor also moves by itself, with every new message.
 function M.snapshot()
-  local win = work_win()
+  local win = M.work_win()
   return win and { win = win, buf = vim.api.nvim_win_get_buf(win), cursor = vim.api.nvim_win_get_cursor(win) } or {}
 end
 
@@ -178,7 +227,7 @@ end
 --- The focus stays where it is, so from the sidebar only the code window changes.
 --- @param moved boolean whether the user went somewhere else since they asked for it
 function M.follow(enabled, moved, buf, line, above)
-  local win = work_win()
+  local win = M.work_win()
   if not enabled or (win and not is_blank(win) and moved) then
     return false
   elseif win == vim.api.nvim_get_current_win() and vim.api.nvim_get_mode().mode ~= "n" then

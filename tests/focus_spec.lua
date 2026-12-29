@@ -115,10 +115,11 @@ T.test("focus: the start key goes to the Message box from every window, and chan
     to_message(t, "the code, with the Message box closed")
     T.eq({ { "why this" }, { 1, 4 } }, t.lua("return { KEPT()[4], KEPT()[6] }"))
 
-    -- A file that was opened in the window of Chat stays there.
+    -- A file that was opened in the window of Chat goes to the code.
     t.keys("<C-w>k:edit other.lua<CR>")
-    T.eq({ "chat", "other.lua" }, t.lua("return { AT()[1], vim.fn.expand('%:t') }"))
-    to_message(t, "a file in the window of Chat")
+    vim.wait(40)
+    T.eq({ "other.lua", "other.lua" }, t.lua("return { AT()[1], vim.fn.expand('%:t') }"))
+    to_message(t, "a file that was opened in the window of Chat")
     T.ok(t.lua("return #vim.fn.win_findbuf(vim.fn.bufnr('other.lua'))") == 1, "the file is still open")
   end)
 end)
