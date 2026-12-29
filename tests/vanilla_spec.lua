@@ -505,6 +505,57 @@ T.test("vanilla: discard, cancel, Nuke and quitting in the middle leave no trace
   T.eq(clean, tree(box.project), "quitting writes nothing")
 end)
 
+T.test("vanilla: files that are opened from the sidebar go to the code, and the sidebar hides and shows", function()
+  local box = sandbox('require("sherpa").setup({ provider = "fake" })')
+  vim.fn.writefile({ "local answer = 41", "return answer" }, box.project .. "/main.lua")
+  vim.fn.writefile({ "some notes" }, box.project .. "/notes.txt")
+  -- With a directory listing, there is no window with a file, as with a dashboard.
+  with(box, ".", 120, 40, function(t)
+    local function windows()
+      return t.lua([[
+        return vim.tbl_map(function(w)
+          local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))
+          return (w == vim.api.nvim_get_current_win() and "*" or "") .. (name:find("^sherpa:") and name or vim.fs.basename(name))
+        end, vim.tbl_filter(function(w)
+          return vim.api.nvim_win_get_config(w).relative == ""
+        end, vim.api.nvim_tabpage_list_wins(0)))
+      ]])
+    end
+    -- Before Neovim 0.12 the listing is netrw, which leaves a message of its own behind.
+    local function no_error(when)
+      local err = t.lua("return vim.v.errmsg")
+      T.ok(err == "" or err == "E31: No such mapping", when .. ": " .. err)
+    end
+    t.keys("\\ssa draft<Esc><C-w>k")
+    for _, open in ipairs({
+      { ":edit main.lua<CR>", "main.lua" },
+      { "<C-w>j:buffer 1<CR>:edit notes.txt<CR>", "notes.txt" },
+      { "<C-w>b:edit .<CR>/main<CR><CR>", "main.lua" },
+      { "<C-w>t<C-w>l:find notes.txt<CR>", "notes.txt" },
+    }) do
+      t.keys(open[1])
+      vim.wait(60)
+      T.eq({ "*" .. open[2], "sherpa://activity", "sherpa://message", "sherpa://plan" }, windows(), open[1])
+      no_error(open[1])
+    end
+    sees(t, "a draft")
+    sees(t, "What are we working on today? Let's make a plan.")
+    t.keys("\\sh")
+    T.eq({ "*notes.txt" }, windows())
+    T.eq(120, t.lua("return vim.api.nvim_win_get_width(0)"))
+    t.keys("\\sh")
+    T.eq({ "*notes.txt", "sherpa://activity", "sherpa://message", "sherpa://plan" }, windows())
+    t.keys("\\sh\\ss")
+    T.eq({ "notes.txt", "sherpa://activity", "*sherpa://message", "sherpa://plan" }, windows())
+    sees(t, "a draft")
+    t.keys("\\sh")
+    T.eq({ "*notes.txt" }, windows())
+    alone(t, box, "in the end")
+    no_error("in the end")
+    quit(t, box)
+  end)
+end)
+
 T.test("vanilla: a refused write or quit never stops at a prompt in a narrow terminal, and nothing is lost", function()
   local box = sandbox('require("sherpa").setup({ provider = "fake" })')
   vim.fn.writefile({ "local answer = 41" }, box.project .. "/main.lua")

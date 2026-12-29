@@ -32,6 +32,7 @@ M.meta = {} -- log line number -> { file = ... }
 M.drawn = {} -- log line number -> how the line is painted, see paint_line
 M.unseen = false
 M.owed = false -- whether something new waits to be shown, see M.show_latest
+M.place = nil -- where Chat and the Overview were read when the sidebar was hidden, see keep_place
 M.strays = {} -- windows that were split off from a section -> the width the user chose before
 M.last_width, M.last_height = nil, nil -- see M.remember_size
 M.held_width = nil -- what the width was before another window opened or closed, see hold_width
@@ -560,6 +561,45 @@ local function open_box()
   end
 end
 
+--- Remember where Chat and the Overview are read, for when the sidebar is shown again.
+local function keep_place()
+  if not M.is_open() then
+    return
+  end
+  local function view(win)
+    return vim.api.nvim_win_call(win, vim.fn.winsaveview)
+  end
+  M.place = {
+    log = not M.at_tail() and not M.owed and view(M.log_win) or nil,
+    width = M.text_width,
+    plan = view(M.plan_win),
+    lines = vim.api.nvim_buf_get_lines(M.plan_buf, 0, -1, false),
+  }
+end
+
+--- Go back there. Chat is at its end instead when something came in since, and the Overview at
+--- its start when it says something else now.
+local function find_place()
+  local place = M.place
+  M.place = nil
+  if place and vim.deep_equal(place.lines, vim.api.nvim_buf_get_lines(M.plan_buf, 0, -1, false)) then
+    vim.api.nvim_win_call(M.plan_win, function()
+      vim.fn.winrestview(place.plan)
+    end)
+    M.settle(M.plan_win, true)
+  end
+  if not (place and place.log) then
+    return M.to_tail()
+  end
+  if place.width ~= M.text_width then
+    place.log.skipcol = 0 -- its rows are others now
+  end
+  vim.api.nvim_win_call(M.log_win, function()
+    vim.fn.winrestview(place.log)
+  end)
+  M.settle(M.log_win, true)
+end
+
 function M.open()
   ensure_bufs()
   if M.is_open() then
@@ -753,7 +793,7 @@ function M.open()
   if M.last then
     M.render(M.last)
   end
-  M.to_tail()
+  find_place()
 end
 
 --- The window to go back to from the sidebar.
@@ -796,6 +836,7 @@ end
 --- Hide the sidebar. The session goes on.
 function M.close()
   M.put_back()
+  keep_place()
   remember_width()
   pcall(vim.api.nvim_del_augroup_by_name, AUGROUP)
   M.close_pins()
@@ -826,10 +867,11 @@ function M.shutdown()
   nav.last_win = nil
 end
 
+--- Hide the sidebar, or show it in this tab. The focus is only moved to take it out of there.
 function M.toggle()
-  if M.is_open() then
-    M.close()
-  else
+  local here = M.is_open() and vim.api.nvim_win_get_tabpage(M.log_win) == vim.api.nvim_get_current_tabpage()
+  M.close()
+  if not here then
     M.open()
   end
 end
@@ -868,7 +910,7 @@ function M.reset()
   end
   M.meta, M.drawn = {}, {}
   M.tops, M.pushed, M.tall = {}, {}, false
-  M.unseen, M.owed = false, false
+  M.unseen, M.owed, M.place = false, false, nil
   M.last, M.typing = nil, nil
   M.paint()
 end
@@ -995,6 +1037,9 @@ end
 --- @return boolean shown
 function M.show_latest()
   M.owed = occupied()
+  if M.place then
+    M.place.log = nil
+  end
   if not M.owed then
     M.to_tail()
   end

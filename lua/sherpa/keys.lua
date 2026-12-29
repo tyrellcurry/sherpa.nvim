@@ -12,6 +12,7 @@ M.list = {
   { name = "accept", key = "a", modes = { "n" }, command = "accept", desc = "do what the Overview says is next" },
   { name = "cancel", key = "x", modes = { "n" }, command = "cancel", desc = "cancel the agent", working = true },
   { name = "settings", key = "c", modes = { "n" }, command = "settings", desc = "choose the provider, the model and the effort" },
+  { name = "panel", key = "h", modes = { "n" }, command = "panel", desc = "hide the sidebar, or show it again" },
   { name = "exit", key = "q", modes = { "n" }, command = "exit", desc = "exit the session" },
 }
 

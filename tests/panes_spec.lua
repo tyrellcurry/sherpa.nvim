@@ -1,5 +1,5 @@
 -- The windows of the sidebar belong to Sherpa: whatever a picker or a command opens in one of
--- them goes to the code.
+-- them goes to the code. And the sidebar can be hidden for a while, see "hide:" below.
 local H = require("helpers")
 local tui = require("tui")
 local sherpa = require("sherpa")
@@ -438,4 +438,180 @@ T.test("panes: the same with the sidebar at the bottom", function()
       sherpa.session = nil
     end
   end
+end)
+
+-- Hide and show --------------------------------------------------------------------
+
+local ON = { mappings = { prefix = "<leader>s" } }
+
+local function keys(k)
+  api.nvim_feedkeys(api.nvim_replace_termcodes(k, true, false, true), "x", false)
+end
+
+T.test("hide: from the code and from every section, with all of the screen for the code, and back", function()
+  files()
+  vim.g.mapleader = " "
+  vim.cmd.edit("calc.lua")
+  vim.cmd("rightbelow vsplit other.txt")
+  local left, right = vim.fn.bufwinid("calc.lua"), vim.fn.bufwinid("other.txt")
+  H.script({ plan = { H.plan }, step = { H.fix } }, ON)
+  sherpa.start("fix calc")
+  H.idle()
+  api.nvim_buf_set_lines(panel.message.buf, 0, -1, false, { "my draft", "second" })
+  api.nvim_win_set_cursor(panel.input_win, { 2, 3 })
+  api.nvim_win_set_width(panel.log_win, 48)
+  settle()
+  for _, from in ipairs({ "code", "log_win", "input_win", "plan_win" }) do
+    api.nvim_set_current_win(left)
+    api.nvim_win_set_cursor(left, { 3, 2 })
+    if from ~= "code" then
+      api.nvim_set_current_win(panel[from])
+    end
+    local log = H.log()
+    keys(" sh")
+    hidden(from)
+    T.eq({ left, { 3, 2 }, "n" }, { api.nvim_get_current_win(), api.nvim_win_get_cursor(0), api.nvim_get_mode().mode }, from .. ": in the code, where it was")
+    T.eq(vim.o.columns - 1, api.nvim_win_get_width(left) + api.nvim_win_get_width(right), from .. ": all of the screen")
+    T.eq({ "calc.lua", "other.txt" }, code())
+    keys(" sh")
+    T.ok(panel.is_open(), from)
+    T.eq({ left, { 3, 2 } }, { api.nvim_get_current_win(), api.nvim_win_get_cursor(0) }, from .. ": it comes back without the focus")
+    T.eq({ 48, log, { "my draft", "second" }, { 2, 3 } }, {
+      api.nvim_win_get_width(panel.log_win),
+      H.log(),
+      api.nvim_buf_get_lines(panel.message.buf, 0, -1, false),
+      api.nvim_win_get_cursor(panel.input_win),
+    }, from .. ": as it was")
+  end
+  -- The start key shows it as well, and goes to the Message box.
+  keys(" sh")
+  keys(" ss")
+  T.eq({ panel.input_win, { 2, 3 }, "n" }, { api.nvim_get_current_win(), api.nvim_win_get_cursor(0), api.nvim_get_mode().mode })
+end)
+
+T.test("hide: nothing that happens brings the sidebar back, and the work goes on", function()
+  files()
+  vim.g.mapleader = " "
+  vim.cmd.edit("calc.lua")
+  local win = api.nvim_get_current_win()
+  local decision = { type = "decision", question = "Which one?", options = { { label = "A", detail = "" }, { label = "B", detail = "" } } }
+  local calls = H.script({
+    plan = { { delay = 40, response = H.plan } },
+    step = { { delay = 40, response = H.fix }, { delay = 40, response = decision }, { delay = 40, response = H.doc } },
+    ask = { { delay = 40, response = { type = "answer", text = "Because." } } },
+  }, ON)
+  sherpa.start("fix calc")
+  local s = H.session()
+  keys(" sh")
+  T.ok(s.busy, "hidden while the agent works")
+  hidden("while the agent works")
+  H.idle()
+  T.eq("plan_review", s.state)
+  hidden("a plan")
+  s:refresh()
+  s:accept()
+  hidden("the next turn")
+  H.idle()
+  T.eq({ "change_review", "calc.lua", win }, { s.state, shows(win), api.nvim_get_current_win() })
+  T.ok(H.marks(s.live.buf) > 0, "the change is in the file")
+  hidden("a change")
+  H.edit(s, 4, 4, { "  return b + a" })
+  T.eq("review", H.next(s))
+  s:chat("why?")
+  H.idle()
+  hidden("an answer")
+  vim.o.columns = 140
+  vim.cmd("doautocmd VimResized")
+  s:use({ provider = "fake", model = "other" })
+  hidden("other settings")
+  -- Shown again it has all of that, and hiding it changes none of it.
+  keys(" sh")
+  T.eq({ "change_review", true, "  return b + a", 3 }, { s.state, s.proposal.user_edited, api.nvim_buf_get_lines(s.live.buf, 3, 4, false)[1], #calls })
+  T.ok(H.log():find("Because.", 1, true) and table.concat(panel.plan_lines(), "\n"):find("▶ 1. Fix add", 1, true))
+  T.ok(panel.at_tail(), "at what is new")
+  keys(" sh")
+  T.eq({ "change_review", true, "  return b + a", 3 }, { s.state, s.proposal.user_edited, api.nvim_buf_get_lines(s.live.buf, 3, 4, false)[1], #calls })
+  hidden("again")
+  s:cancel(true)
+  s:stop()
+  hidden("the end")
+end)
+
+T.test("hide: Chat comes back where it was read, or at its end when something is new", function()
+  files()
+  vim.g.mapleader = " "
+  vim.cmd.edit("calc.lua")
+  local code_win = api.nvim_get_current_win()
+  H.script({ plan = { H.plan } }, ON)
+  sherpa.start("fix calc")
+  local s = H.idle()
+  for i = 1, 80 do
+    s:log("agent", "message " .. i)
+  end
+  api.nvim_set_current_win(panel.log_win)
+  vim.cmd("normal! 40Gzt")
+  panel.settle(panel.log_win, true)
+  api.nvim_set_current_win(code_win)
+  local function view()
+    local v = api.nvim_win_call(panel.log_win, vim.fn.winsaveview)
+    return { v.lnum, v.topline, v.skipcol }
+  end
+  local before = view()
+  T.eq(40, before[1])
+  keys(" sh")
+  s:refresh()
+  keys(" sh")
+  T.eq(before, view())
+  T.eq(false, panel.at_tail())
+  keys(" sh")
+  s:log("agent", "news")
+  keys(" sh")
+  T.ok(panel.at_tail())
+end)
+
+T.test("hide: in another tab the key shows the sidebar there", function()
+  files()
+  vim.g.mapleader = " "
+  vim.cmd.edit("calc.lua")
+  H.script({ plan = { H.plan } }, ON)
+  sherpa.start("fix calc")
+  H.idle()
+  vim.cmd("tabnew other.txt")
+  keys(" sh")
+  T.eq({ 2, "other.txt", true }, { vim.fn.tabpagenr(), vim.fn.expand("%:t"), panel.is_open() })
+  intact("in this tab")
+  vim.cmd("tabprevious")
+  T.eq(1, #api.nvim_tabpage_list_wins(0), "and only there")
+end)
+
+T.test("hide: the key is only there in a session, and one that the user has stays theirs", function()
+  files()
+  vim.g.mapleader = " "
+  local function key()
+    return vim.fn.maparg("<leader>sh", "n", false, true)
+  end
+  H.script({ plan = { H.plan } }, ON)
+  T.eq({}, key())
+  sherpa.start()
+  T.eq("<Cmd>Sherpa panel<CR>", key().rhs)
+  H.session():stop()
+  T.eq({}, key())
+  local ran = 0
+  vim.keymap.set("n", "<leader>sh", function()
+    ran = ran + 1
+  end, { desc = "Search Help" })
+  sherpa.start()
+  vim.cmd.stopinsert()
+  T.eq({ "Search Help", ":Sherpa panel" }, { key().desc, require("sherpa.keys").label("panel") })
+  api.nvim_set_current_win(panel.plan_win)
+  keys(" sh")
+  T.eq({ 1, true }, { ran, panel.is_open() })
+  T.ok(vim.tbl_contains(require("sherpa.keys").conflicts(), "n <leader>sh"))
+  vim.cmd("Sherpa panel")
+  hidden("with the command")
+  vim.cmd("Sherpa panel")
+  intact("with the command")
+  H.session():stop()
+  T.eq("Search Help", key().desc)
+  vim.keymap.del("n", "<leader>sh")
 end)
