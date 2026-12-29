@@ -6,15 +6,15 @@ later.
 
 ## What it is for
 
-Sure, having 8 agents going, all with sub agents, in multiple worktrees, working across 5
-different repos is going to be the most output. Sherpa cannot do that, and it will never be
-intended for that workflow.
+Sure, you can have 8 agents going, all with subagents, in multiple worktrees, working across 5
+different repos. Sherpa is not intended for that workflow and never will be. That's a deliberate
+choice about how I want to work.
 
 Sherpa is for people who have a passion for diving into the code. They want to be part of the
 process, dig into things, understand each change, and be involved in every line that gets written.
 
-It takes you through one planned task at a time. You're in the pilot seat, driving the entire
-flow and spot checking every change. You ask about the patterns and the code base, why it chose x
+It takes you through one planned task at a time. You're in the pilot's seat, driving the entire
+flow and spot checking every change. You ask about the patterns and the codebase, why it chose x
 over y, and whether something could be more efficient.
 
 The hope is that you keep your skills, stay sharp, and enjoy coding the way you did before the
@@ -30,10 +30,9 @@ Then you get your hands on it. A proposed change shows up in the file itself, in
 buffer, as text you can edit. Your motions, undo and mappings all work on it. You move through the
 code yourself, so you learn where things live and how they connect.
 
-The speed comes from typing less. The agent drafts the lines, and you spend that time reading and
-deciding. You will still get less output than you would from a fleet of agents, and I'm fine with
-that. Whether a change is right, and whether it belongs in the code base at all, is for the driver
-to judge.
+The ambition is to keep pace while staying hands-on. The speed comes from typing less. The agent
+drafts the lines, and you spend that time reading and deciding. Whether a change is right, and
+whether it belongs in the codebase at all, is for the driver to judge.
 
 ## What a good moment looks like
 
@@ -45,8 +44,8 @@ it would probably pass review.
 
 But I have a feeling I've seen retries somewhere else in this project. I select the loop and ask,
 "Does our HTTP client already retry?" The agent reads the client and says yes, it makes three
-attempts by default, so with this loop around it one invoice could be sent up to nine times. I jump
-to the client to see for myself. It also takes the number of attempts as an option.
+attempts by default, so with this loop around it one invoice could mean up to nine HTTP attempts. I
+jump to the client to see for myself. It also takes the number of attempts as an option.
 
 So I go back to the proposal, delete the loop, and pass `attempts = 5` to the call that was already
 there. I ask whether sending the same invoice twice is safe, and the agent shows me where the
@@ -63,11 +62,12 @@ A lot of this depends on small comforts:
 - The conversation sits next to the code, so asking about something doesn't pull you away from it.
 - You can ask about the exact lines you have selected.
 - Asking a question leaves the proposal as it is.
-- Nothing is written to disk until you accept it.
+- The design goal is that a change is only saved once you accept it. Sherpa refuses normal writes
+  before that, though a `:noautocmd` write can still get past it.
 - When you're done, you can keep what you accepted or take it all back out.
 
 Together they make it cheap to be curious. You can ask the basic question, try your own version, or
-change your mind without putting your work at risk.
+change your mind.
 
 ## Session notes
 
