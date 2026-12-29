@@ -9,7 +9,7 @@ that you can edit. Nothing is written until you accept it. You talk to the
 agent in a Message box next to your code. See README.md for installation and a
 walkthrough.
 
-    <leader>ss  start, then go to the Message box
+    <leader>ss  start, then go to the Message box, with what is selected
     <leader>sa  go on: accept, review, answer
     <leader>sc  configure: provider, model and effort
     <leader>sx  cancel, while the agent works
@@ -57,25 +57,36 @@ SETUP                                                          *sherpa-setup*
 Calling setup() is optional. Without it |:Sherpa| starts a session with the
 defaults, and only <leader>ss is not mapped.
 
-With lazy.nvim, load it on that one key: >lua
-    keys = { { "<leader>ss", "<Cmd>Sherpa start<CR>", desc = "Sherpa" } },
+With lazy.nvim, load it on that one key, in Normal and Visual mode: >lua
+    keys = {
+      { "<leader>ss", "<Cmd>Sherpa start<CR>", mode = { "n", "x" },
+        desc = "Sherpa" },
+    },
 <
+Without `mode` lazy.nvim only maps it in Normal mode. As long as Sherpa is not
+loaded, <leader>ss in Visual mode is then Neovim's own |v_s|, which deletes
+what is selected.
+
 ==============================================================================
 COMMANDS                                                    *sherpa-commands*
 
                                                                     *:Sherpa*
-:Sherpa start [goal]     Start a session in the current working directory.
+:[range]Sherpa start [goal]
+                         Start a session in the current working directory.
                          Without a goal you write it in the Message box, and
                          no agent runs until you send it. In a session that is
                          open: go to the Message box, from any window, and
                          show the sidebar again if it is hidden. You are in
                          Normal mode, where you left the cursor: |i| writes.
                          The session, your draft and your place in Chat stay
-                         as they are.
+                         as they are. From a selection in a file you can type
+                         at once, and the message is about the selected lines,
+                         see |sherpa-selection|.
 :[range]Sherpa chat [text]
                          Go to the Message box to write about the current line
                          or the range, or send [text] about it at once, see
                          |sherpa-chat|. `:Sherpa ask` is the same.
+:Sherpa detach           Take the lines off the next message.
 :Sherpa accept           Do what the Overview says is next: accept the plan or
                          the change under review, send your edits of it for a
                          review, open the pending decision, or continue after
@@ -122,7 +133,8 @@ MAPPINGS                                                    *sherpa-mappings*
 
 With the default prefix `<leader>s`:
 
-    <leader>ss  start a session, or go to the Message box of the open one
+    <leader>ss  start a session, or go to the Message box of the open one, in
+                Normal and Visual mode
     <leader>sa  accept, see |:Sherpa|
     <leader>sc  configure the agent, see |sherpa-settings|
     <leader>sx  cancel what the agent is doing
@@ -157,6 +169,8 @@ to send and for a new line are in its border. Its own keys:
                  Normal mode
     <C-j>        new line, in Insert mode
     <C-p> <C-n>  earlier and later messages of this session, in Insert mode
+    <C-x>        drop the lines that the message is about, in Insert mode.
+                 Only while there are any
 
 <Tab> is not one of them: it does what Neovim or your own mapping does.
 
@@ -164,12 +178,23 @@ The draft and its cursor stay when you go to another window, when a reply
 arrives and when the sidebar is hidden. If you close the window with |:q|,
 `:Sherpa chat` brings it back with the draft.
 
-To write about certain lines, select them and type `:Sherpa chat`. The title of
-the box then says which, such as "calc.lua:3-5", and they stay with the draft
-until you select something else. What you write without that has no lines
-attached. There is no default key for it, but you can map one: >lua
-    vim.keymap.set({ "n", "x" }, "<leader>sv", ":Sherpa chat<CR>")
-<
+                                                            *sherpa-selection*
+To write about certain lines, select them in the file, in any Visual mode. The
+title of the box says which ones while you select, such as "Message - Lines
+12-18", and those are the lines that are sent: always whole ones, and at most
+the first 200. Then go to the box with <leader>ss, or with |CTRL-W| or the
+mouse. Your text and your registers stay as they are, and |gv| selects the
+lines again.
+
+They are for the next message only, and stay with your draft until you take
+another selection to the box. A selection that you end in another way, such as
+with <Esc> or by yanking it, is not attached. Neither is one in the sidebar.
+To drop the lines press <C-x> in Insert mode, use `:Sherpa detach`, or go back
+to the code with nothing written.
+
+`:Sherpa chat` does the same for a range, and without one for the line with
+the cursor. What you write without any of this has no lines attached.
+
 Completion menus and ghost text are switched off inside Sherpa prompts only.
 
 Say anything, at any time. The agent decides what it is, and asks back when it
@@ -454,8 +479,8 @@ From the version with <leader>a mappings and edit mode:
 From the version with <leader>sc for the chat:
 
 - <leader>sc configures the agent, see |sherpa-settings|. The Message box is
-  always open: go there with <leader>ss and press |i|. For a selection use
-  `:Sherpa chat`, see |sherpa-chat|.
+  always open: go there with <leader>ss and press |i|. For a selection see
+  |sherpa-selection|.
 - <Esc> no longer closes the box, and after sending you stay in it.
 - <leader>ss in an open session goes to the Message box.
 - The Comms panel is called Chat. All commands have kept their names.
