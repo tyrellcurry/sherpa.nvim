@@ -16,14 +16,18 @@ function M.check()
     h.warn("the saved default is not used: " .. why)
   end
   local sel = settings.resolve()
-  local p = config.options.providers[sel.provider]
+  local p, adapter = require("sherpa.provider.registry").get(sel.provider)
   if not p then
-    h.error("provider '" .. tostring(sel.provider) .. "' is not defined in providers")
+    h.error("provider '" .. tostring(sel.provider) .. "' is not registered, and not defined in providers")
+  elseif not adapter then
+    h.error(string.format("provider %s: no adapter is registered for its format '%s'", sel.provider, p.format))
   elseif p.format == "fake" then
     h.ok("provider: fake (in-process demo, no agent is called)")
   else
     local cmd = type(p.cmd) == "table" and p.cmd[1] or nil
-    if not cmd then
+    if adapter.run and not cmd then
+      h.ok("provider: " .. sel.provider .. " (runs without a command)")
+    elseif not cmd then
       h.info("provider " .. sel.provider .. " builds its command with a function")
     elseif settings.missing(sel.provider) then
       h.error(string.format("provider %s: command '%s' is not executable", sel.provider, cmd))

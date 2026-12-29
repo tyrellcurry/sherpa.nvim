@@ -3,38 +3,25 @@
 --- configured with. A selection belongs to one session, unless it is saved as the default for
 --- every project. Only those three names are ever saved.
 local config = require("sherpa.config")
+local registry = require("sherpa.provider.registry")
+local util = require("sherpa.util")
 
 local M = {}
 
-local NAMES = { claude = "Claude Code", codex = "Codex", fake = "Demo" }
-
--- How the CLIs take a model and an effort, by the format of the provider. The first name is
--- the one that Sherpa uses, all of them are replaced in a command of the user.
-local FLAGS = {
-  claude = { model = { "--model" }, effort = { "--effort" } },
-  codex = { model = { "--model", "-m" }, effort = { "--effort" } },
-}
-
--- The aliases always stand for the latest version of a model, so there is no list to update.
-local CLAUDE_MODELS = { "opus", "sonnet", "haiku", "fable" }
-local CLAUDE_EFFORTS = { "low", "medium", "high", "xhigh", "max" }
--- What every Codex model takes. The list of the CLI says which ones take more.
-local CODEX_EFFORTS = { "low", "medium", "high" }
-
-local function provider(name)
-  return type(name) == "string" and config.options.providers[name] or nil
-end
-
 --- The command of a provider, unless a function builds it for each turn.
 local function command(name)
-  local p = provider(name)
+  local p = registry.get(name)
   return p and type(p.cmd) == "table" and p.cmd or nil
 end
 
---- A model or an effort goes to the CLI as one argument. It must not read as another flag.
-function M.valid(value)
-  return type(value) == "string" and #value <= 200 and value:find("^%w[%w%._:/@%[%]%-]*$") ~= nil
+--- What an adapter says about the model or the effort, or nil when it takes none.
+--- @param what "model"|"effort"
+local function spec(name, what)
+  local _, adapter = registry.get(name)
+  return adapter and adapter[what]
 end
+
+M.valid = util.is_arg
 
 local function clean(sel)
   return {
@@ -61,7 +48,7 @@ function M.saved()
   local ok, sel = pcall(vim.json.decode, text, { luanil = { object = true, array = true } })
   if not ok or type(sel) ~= "table" then
     return nil, M.path() .. " is not valid JSON"
-  elseif not provider(sel.provider) then
+  elseif not registry.get(sel.provider) then
     return nil, "the saved provider is not configured: " .. tostring(sel.provider)
   end
   return clean(sel)
@@ -101,8 +88,8 @@ end
 -- Choices ------------------------------------------------------------------------
 
 function M.name(name)
-  local p = provider(name)
-  return p and p.name or NAMES[name] or tostring(name)
+  local p = registry.get(name)
+  return p and p.name or tostring(name)
 end
 
 --- What has to be on the PATH for this provider, or nil when nothing is missing.
@@ -115,83 +102,35 @@ end
 
 --- @return string[] names of the providers to choose from
 function M.providers(sel)
-  local out = {}
-  for _, name in ipairs({ "claude", "codex" }) do
-    if provider(name) then
-      out[#out + 1] = name
-    end
-  end
-  local rest = vim.tbl_filter(function(name)
-    return not vim.tbl_contains(out, name) and (name ~= "fake" or sel.provider == "fake")
-  end, vim.tbl_keys(config.options.providers))
-  table.sort(rest)
-  return vim.list_extend(out, rest)
+  return vim.tbl_filter(function(name)
+    return name ~= "fake" or sel.provider == "fake"
+  end, registry.names())
 end
 
---- The models that the Codex CLI has listed for this login, from the file it keeps them in.
---- Reading it starts nothing. Without it a model can still be typed.
-local function codex_models()
-  local home = vim.env.CODEX_HOME or vim.fs.normalize("~/.codex")
-  local fd = io.open(home .. "/models_cache.json", "r")
-  if not fd then
-    return {}
-  end
-  local text = fd:read("*a")
-  fd:close()
-  local ok, data = pcall(vim.json.decode, text, { luanil = { object = true, array = true } })
-  local out = {}
-  for _, m in ipairs(ok and type(data) == "table" and type(data.models) == "table" and data.models or {}) do
-    if type(m) == "table" and M.valid(m.slug) and m.visibility ~= "hide" then
-      local efforts = {}
-      for _, e in ipairs(type(m.supported_reasoning_levels) == "table" and m.supported_reasoning_levels or {}) do
-        if type(e) == "table" and M.valid(e.effort) then
-          efforts[#efforts + 1] = e.effort
-        end
-      end
-      out[#out + 1] = { id = m.slug, efforts = efforts }
-    end
-  end
-  return out
+--- Whether a model or an effort can be chosen for this provider.
+--- @param what "model"|"effort"
+function M.selectable(name, what)
+  return spec(name, what) ~= nil
 end
 
---- Whether Sherpa knows how to pass a model and an effort to this provider.
-function M.selectable(name)
-  local p = provider(name)
-  return p ~= nil and FLAGS[p.format] ~= nil
+--- What an adapter offers. What could not be passed on is left out.
+local function values(name, what, ...)
+  local s = spec(name, what)
+  local v = s and s.values
+  if type(v) == "function" then
+    v = v(...)
+  end
+  return vim.tbl_filter(M.valid, v or {})
 end
 
 --- @return string[] model names, without the default of the CLI and one that is typed
 function M.models(name)
-  local p = provider(name)
-  if not M.selectable(name) then
-    return {}
-  elseif p.format == "claude" then
-    return vim.deepcopy(CLAUDE_MODELS)
-  end
-  return vim.tbl_map(function(m)
-    return m.id
-  end, codex_models())
+  return values(name, "model", (registry.get(name)))
 end
 
---- The efforts that a model takes. For the default of the CLI, and for a model that is not
---- listed, only those that every listed model takes.
+--- The efforts that a model takes. Without a model it is the default of the CLI.
 function M.efforts(name, model)
-  local p = provider(name)
-  if not M.selectable(name) then
-    return {}
-  elseif p.format == "claude" then
-    return vim.deepcopy(CLAUDE_EFFORTS)
-  end
-  local shared
-  for _, m in ipairs(codex_models()) do
-    if m.id == model and #m.efforts > 0 then
-      return m.efforts
-    end
-    shared = shared and vim.tbl_filter(function(e)
-      return vim.tbl_contains(m.efforts, e)
-    end, shared) or m.efforts
-  end
-  return shared and #shared > 0 and shared or vim.deepcopy(CODEX_EFFORTS)
+  return values(name, "effort", model, (registry.get(name)))
 end
 
 --- `sel` with some of it changed. What does not go with the change is the default again.
@@ -235,48 +174,63 @@ end
 
 --- The command for one turn: the configured one, with the flags of what is selected in the
 --- place of its own. Nothing else is added, so it stays as read-only as it is.
-function M.command(sel, request)
-  local p = provider(sel.provider)
-  local cmd = type(p.cmd) == "function" and p.cmd(request) or p.cmd
-  local flags = FLAGS[p.format]
-  if type(cmd) ~= "table" or not flags then
+function M.command(sel, request, opts)
+  opts = opts or registry.get(sel.provider)
+  local cmd = opts.cmd
+  if type(cmd) == "function" then
+    cmd = cmd(request, opts)
+  end
+  if type(cmd) ~= "table" then
     return cmd
   end
   local out = vim.list_slice(cmd)
   for _, what in ipairs({ "model", "effort" }) do
-    if M.valid(sel[what]) then
+    local s = spec(sel.provider, what)
+    if s and s.flags and M.valid(sel[what]) then
       local _
-      _, out = take(out, flags[what])
+      _, out = take(out, s.flags)
       -- A "-" at the end says that the prompt is on stdin.
       local at = out[#out] == "-" and #out or #out + 1
-      table.insert(out, at, flags[what][1])
+      table.insert(out, at, s.flags[1])
       table.insert(out, at + 1, sel[what])
     end
   end
   return out
 end
 
+--- The model or the effort in the command of the provider.
+local function configured(name, what)
+  local s, cmd = spec(name, what), command(name)
+  return s and s.flags and cmd and take(cmd, s.flags) or nil
+end
+
+--- Who decides when nothing is selected or configured. An adapter without a command has no CLI.
+local function whose(name)
+  local _, adapter = registry.get(name)
+  return adapter and adapter.run and "provider" or "CLI"
+end
+
 --- What is used for the model or the effort when it is not selected: the one in the command
 --- of the provider, or else whatever the CLI has.
 function M.default(name, what)
-  local p, cmd = provider(name), command(name)
-  local value = p and cmd and FLAGS[p.format] and take(cmd, FLAGS[p.format][what]) or nil
-  return value and (value .. " (from your config)") or "CLI default"
+  local value = configured(name, what)
+  return value and (value .. " (from your config)") or whose(name) .. " default"
 end
 
 --- One line about a selection.
 function M.describe(sel)
-  if not M.selectable(sel.provider) then
-    return M.name(sel.provider)
+  local out, known, some = { M.name(sel.provider) }, false, false
+  for _, what in ipairs({ "model", "effort" }) do
+    if M.selectable(sel.provider, what) then
+      local value = sel[what] or configured(sel.provider, what)
+      known, some = true, some or value ~= nil
+      out[#out + 1] = not value and "default " .. what or what == "effort" and value .. " effort" or value
+    end
   end
-  local model = sel.model or M.default(sel.provider, "model"):gsub(" %(from your config%)$", "")
-  local effort = sel.effort or M.default(sel.provider, "effort"):gsub(" %(from your config%)$", "")
-  if model == "CLI default" and effort == "CLI default" then
-    return M.name(sel.provider) .. " · CLI defaults"
+  if known and not some then
+    return out[1] .. " · " .. whose(sel.provider) .. " defaults"
   end
-  model = model == "CLI default" and "default model" or model
-  effort = effort == "CLI default" and "default effort" or effort .. " effort"
-  return table.concat({ M.name(sel.provider), model, effort }, " · ")
+  return table.concat(out, " · ")
 end
 
 return M

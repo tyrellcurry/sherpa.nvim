@@ -1,22 +1,15 @@
 --- Deterministic in-process provider used by tests and by the token-free demo.
 --- A script is function(request) -> { messages = { string... }, activity = string,
 --- response = table|string, error = string, delay = ms, hang = boolean }.
-local M = {}
-
-function M.run(pconf, request, callbacks)
-  local script = pconf.script or require("sherpa.provider.demo")
-  local cancelled = false
-  local ok, step = pcall(script, request)
-  if not ok then
-    step = { error = "fake script failed: " .. tostring(step) }
-  end
-  step = step or {}
-  local delay = step.delay or pconf.delay or 0
-
-  vim.schedule(function()
-    if cancelled then
-      return
+return {
+  name = "Demo",
+  run = function(request, callbacks, opts)
+    local script = opts.script or require("sherpa.provider.demo")
+    local ok, step = pcall(script, request)
+    if not ok then
+      step = { error = "fake script failed: " .. tostring(step) }
     end
+    step = step or {}
     for _, text in ipairs(step.messages or {}) do
       callbacks.on_message(text)
     end
@@ -27,9 +20,6 @@ function M.run(pconf, request, callbacks)
       return
     end
     vim.defer_fn(function()
-      if cancelled then
-        return
-      end
       if step.error then
         callbacks.on_done(step.error)
       elseif type(step.response) == "table" then
@@ -37,14 +27,6 @@ function M.run(pconf, request, callbacks)
       else
         callbacks.on_done(nil, step.response)
       end
-    end, delay)
-  end)
-
-  return {
-    cancel = function()
-      cancelled = true
-    end,
-  }
-end
-
-return M
+    end, step.delay or opts.delay or 0)
+  end,
+}

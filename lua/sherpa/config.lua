@@ -1,37 +1,14 @@
 local M = {}
 
 M.defaults = {
-  -- Name of the entry in `providers` used to talk to the agent, and which model and effort it
+  -- Name of the provider used to talk to the agent, and which model and effort it
   -- uses. Without them the CLI decides. All three can be changed in a session too.
   provider = "claude",
   model = nil,
   effort = nil,
-  providers = {
-    -- Every CLI provider gets the prompt on stdin and must run read-only.
-    claude = {
-      format = "claude",
-      cmd = {
-        "claude",
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--tools",
-        "Read,Grep,Glob",
-        "--permission-mode",
-        "dontAsk",
-        "--safe-mode",
-        "--no-session-persistence",
-      },
-    },
-    codex = {
-      format = "codex",
-      cmd = { "codex", "exec", "--sandbox", "read-only", "--json", "--skip-git-repo-check", "--ephemeral", "-" },
-    },
-    -- In-process deterministic provider. `script` is function(request) -> step.
-    fake = { format = "fake" },
-  },
+  -- Changes to the providers that adapters bring, by name, and others that use the adapter in
+  -- `format`. See provider/registry.lua. Every one of them must run read-only.
+  providers = {},
   timeout_ms = 300000,
   -- Jump to a new proposal when you have not moved since asking for it.
   follow = true,

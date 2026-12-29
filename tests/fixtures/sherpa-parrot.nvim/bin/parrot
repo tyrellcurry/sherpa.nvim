@@ -1,0 +1,40 @@
+#!/bin/sh
+# The CLI of the example: no network, no login, always the same session about calc.lua.
+# PARROT_LOG gets the arguments of every start. PARROT_MODE is "slow" to hang after the first
+# events, with the process id in PARROT_PID, or "fall" to fail.
+[ -z "$PARROT_LOG" ] || echo "$*" >> "$PARROT_LOG"
+case " $* " in
+  *" --look-only "*) ;;
+  *) echo "parrot only looks" >&2; exit 64 ;;
+esac
+prompt=$(cat)
+say() { printf '%s\t%s\n' "$1" "$2"; }
+case "$PARROT_MODE" in
+  slow)
+    echo $$ > "$PARROT_PID"
+    say squawk "calc.lua:4 subtracts, awk."
+    say peck grep
+    exec sleep 30
+    ;;
+  fall)
+    say squawk "The branch creaks."
+    say fall "the branch broke"
+    exit 1
+    ;;
+esac
+say peck file
+case "${prompt##*## Your task now}" in
+  *"Inspect the code"*)
+    say squawk "calc.lua:4 subtracts, awk."
+    say egg '{"type":"plan","summary":"Parrot says: add with a plus.","steps":[{"title":"Fix add"}]}'
+    ;;
+  *"Propose the next"*)
+    say egg '{"type":"change","step":1,"step_complete":true,"title":"Fix add","explanation":"add subtracted","file":"calc.lua","edits":[{"search":"  return a - b\n","replace":"  return a + b\n"}]}'
+    ;;
+  *"Do the Final Review"*)
+    say egg '{"type":"final_review","verdict":"pass","summary":"Pretty add.","unverified":["tests were not run"]}'
+    ;;
+  *)
+    say egg '{"type":"answer","text":"Polly heard you."}'
+    ;;
+esac

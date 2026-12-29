@@ -605,11 +605,13 @@ function M.settings(sel, opts, on_close)
     local rows = {
       { " Provider   " .. settings.name(sel.provider), pick_provider },
     }
-    if settings.selectable(sel.provider) then
-      rows[2] = { " Model      " .. (sel.model or settings.default(sel.provider, "model")), function(i)
+    if settings.selectable(sel.provider, "model") then
+      rows[#rows + 1] = { " Model      " .. (sel.model or settings.default(sel.provider, "model")), function(i)
         pick_value(i, "model", "Model for " .. settings.name(sel.provider), settings.models(sel.provider))
       end }
-      rows[3] = { " Effort     " .. (sel.effort or settings.default(sel.provider, "effort")), function(i)
+    end
+    if settings.selectable(sel.provider, "effort") then
+      rows[#rows + 1] = { " Effort     " .. (sel.effort or settings.default(sel.provider, "effort")), function(i)
         pick_value(i, "effort", "Effort", settings.efforts(sel.provider, sel.model))
       end }
     end

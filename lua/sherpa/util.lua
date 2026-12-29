@@ -32,6 +32,11 @@ function M.lines_equal(a, b)
   return true
 end
 
+--- Whether a value can go to a command as one argument. It must not read as another flag.
+function M.is_arg(value)
+  return type(value) == "string" and #value <= 200 and value:find("^%w[%w%._:/@%[%]%-]*$") ~= nil
+end
+
 function M.truncate(s, max)
   if #s <= max then
     return s

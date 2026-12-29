@@ -2,6 +2,7 @@ local H = require("helpers")
 local sherpa = require("sherpa")
 local settings = require("sherpa.settings")
 local config = require("sherpa.config")
+local registry = require("sherpa.provider.registry")
 local chat = require("sherpa.chat")
 local panel = require("sherpa.panel")
 local api = vim.api
@@ -48,7 +49,7 @@ T.test("settings: by default no model and no effort is passed, so the CLI decide
     config.setup({})
     T.eq({ provider = "claude" }, settings.resolve())
     for _, name in ipairs({ "claude", "codex" }) do
-      T.eq(table.concat(config.defaults.providers[name].cmd, " "), command({ provider = name }), name)
+      T.eq(table.concat(registry.get(name).cmd, " "), command({ provider = name }), name)
       T.eq(nil, command({ provider = name }):find("model", 1, true), name)
     end
     T.eq("Claude Code · CLI defaults", settings.describe({ provider = "claude" }))
@@ -59,7 +60,7 @@ end)
 
 T.test("settings: flags for each CLI, on top of the read-only ones and of the user's own command", function()
   local claude = command({ provider = "claude", model = "opus", effort = "max" })
-  T.eq(table.concat(config.defaults.providers.claude.cmd, " ") .. " --model opus --effort max", claude)
+  T.eq(table.concat(registry.get("claude").cmd, " ") .. " --model opus --effort max", claude)
   local codex = command({ provider = "codex", model = "big", effort = "xhigh" })
   T.eq("codex exec --sandbox read-only --json --skip-git-repo-check --ephemeral --model big --effort xhigh -", codex, "the prompt stays on stdin")
   -- An override of the user keeps its order, and only what is selected is replaced.
@@ -85,7 +86,7 @@ T.test("settings: a value that could be another flag never reaches the command",
   config.setup({})
   for _, bad in ipairs({ "--dangerously-skip-permissions", "-x", "", " ", "a b", "a\nb", "$(x)", ("x"):rep(201), 5 }) do
     T.eq(false, settings.valid(bad), vim.inspect(bad))
-    T.eq(table.concat(config.defaults.providers.claude.cmd, " "), command({ provider = "claude", model = bad, effort = bad }))
+    T.eq(table.concat(registry.get("claude").cmd, " "), command({ provider = "claude", model = bad, effort = bad }))
   end
   for _, good in ipairs({ "opus", "claude-opus-5-6", "us.anthropic.claude:0", "org/model@1", "sonnet[1m]" }) do
     T.ok(settings.valid(good), good)

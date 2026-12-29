@@ -1,5 +1,6 @@
 local H = require("helpers")
 local sherpa = require("sherpa")
+local registry = require("sherpa.provider.registry")
 local agent = T.root .. "/tests/fake_agent.sh"
 
 local function use_cli(mode, format, extra)
@@ -92,7 +93,8 @@ T.test("cli: missing command is reported", function()
 end)
 
 T.test("cli: built-in providers are read-only by construction", function()
-  local d = require("sherpa.config").defaults.providers
+  sherpa.setup({})
+  local d = { claude = registry.get("claude"), codex = registry.get("codex") }
   local claude = table.concat(d.claude.cmd, " ")
   T.ok(claude:find("--tools Read,Grep,Glob", 1, true))
   T.ok(claude:find("--include-partial-messages", 1, true), "which tells when the reply is being written")
@@ -104,7 +106,7 @@ end)
 --- Feed events to a parser and return what it passes on, the reply, the error and the
 --- activities ("-" when one is over).
 local function parse(format, events)
-  local p, seen, doing = require("sherpa.provider.cli").parsers[format](), {}, {}
+  local p, seen, doing = select(2, registry.get(format)).parser(), {}, {}
   local function emit(text)
     seen[#seen + 1] = text
   end
