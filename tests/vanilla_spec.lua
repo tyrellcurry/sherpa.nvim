@@ -219,7 +219,7 @@ T.test("vanilla: a whole session with the default keys, as the only plugin", fun
     sees(t, "─ Overview ─ Demo ──")
     T.eq("i", t.lua("return vim.api.nvim_get_mode().mode"))
     t.keys("Add a greeting<Esc>")
-    sees(t, "sh Hide | sc Configure")
+    sees(t, "sh Hide/Show Sherpa | sc Configure")
     sees(t, "sq Exit")
     t.keys("\\sc")
     sees(t, "Agent settings")
@@ -253,7 +253,7 @@ T.test("vanilla: a whole session with the default keys, as the only plugin", fun
     -- Into Chat and the Overview with stock keys, and back.
     t.keys("<C-w>k")
     sees(t, "━ Chat ━━")
-    sees(t, "sa Accept plan | ss Focus chat | sh Hide")
+    sees(t, "sh Hide/Show Sherpa | sc Configure | sq Exit")
     t.keys("\\ss")
     sees(t, "─ Chat ──")
     T.eq({ true, "n" }, t.lua("return { vim.b.sherpa_chat, vim.api.nvim_get_mode().mode }"), "the box from Chat")
@@ -404,7 +404,7 @@ T.test("vanilla: asking for tests in the middle adds a task and moves nothing, a
       sees(t, text == "add tests" and "Plan updated: added Update tests." or "it has that already.")
       sees(t, "waiting for you: your edits need a review")
       T.eq(before, t.lua(KEPT), text)
-      for _, row in ipairs({ "▶ 1. Create greeting module", "○ 2. Update tests", "○ 3. Final Review", "<leader>", "sa Review edits | sh Hide" }) do
+      for _, row in ipairs({ "▶ 1. Create greeting module", "○ 2. Update tests", "○ 3. Final Review", "<leader>", "sa Review edits | sh Hide/Show Sherpa" }) do
         sees(t, row)
       end
       T.eq({ 1, 0 }, { count(t, "Final Review"), count(t, "waiting for your approval") }, t.screen())
@@ -446,12 +446,13 @@ T.test("vanilla: discard, cancel, Nuke and quitting in the middle leave no trace
     sees(t, "local answer = 41")
     t.keys(":Sherpa start Add a greeting module<CR>")
     sees(t, "sx Cancel agent")
-    sees(t, "sc Configure | sq Exit") -- all of it, also at this size
+    sees(t, "sh Hide Sherpa") -- all of it, also at this size
+    sees(t, "sc Setup | sq Exit")
     t.keys("\\sx")
     sees(t, "no plan yet")
     t.keys("<C-w>k")
     sees(t, "sa Make plan")
-    sees(t, "sc Configure | sq Exit")
+    sees(t, "sh Hide Sherpa | sc Setup | sq Exit")
     t.keys("<C-w>j")
     T.ok(not t.screen():find("Cancel agent", 1, true), t.screen())
     t.keys("\\sa")

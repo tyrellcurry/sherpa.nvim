@@ -1245,7 +1245,7 @@ local function hints(s)
   if not M.typing then
     named(3, "start", "Focus chat", "Chat")
   end
-  named(0, "panel", "Hide")
+  named(0, "panel", "Hide/Show Sherpa", "Hide Sherpa")
   named(1, "settings", "Configure", "Setup")
   named(2, "exit", "Exit")
   return out
@@ -1443,9 +1443,9 @@ local function decision_lines(s, width)
 end
 
 -- How the commands can be laid out, the best first. Three columns are for five commands, so that
--- they take two rows as well. `alone`: the commands that stand in for a key that something else
--- has are without their label, "others" except the one that comes next. `brief`: shorter labels,
--- "all" also for the one that comes next.
+-- they take two rows as well: two commands, and three under them. `alone`: the commands that
+-- stand in for a key that something else has are without their label, "others" except the one
+-- that comes next. `brief`: shorter labels, "all" also for the one that comes next.
 local LAYOUTS = {
   { columns = 3, pipe = " | " },
   { columns = 3, pipe = " | ", alone = "others" },
@@ -1488,32 +1488,35 @@ local function command_lines(s, width, most)
     local cells = vim.tbl_map(function(h)
       return cell(h, header, how)
     end, hs)
-    local columns = how.columns
-    local widths = {}
-    for i, text in ipairs(cells) do
-      if i % columns ~= 0 and cells[i + 1] then -- something is next to it
-        local column = i % columns
-        widths[column] = math.max(widths[column] or 0, vim.api.nvim_strwidth(text))
+    local grid = { {} } -- the commands of every row
+    for i in ipairs(cells) do
+      local row = grid[#grid]
+      if #row == how.columns or (how.columns == 3 and #grid == 1 and #row == #cells - 3) then
+        row = {}
+        grid[#grid + 1] = row
       end
+      row[#row + 1] = i
     end
-    for i, h in ipairs(hs) do
-      -- A label is only shorter where that makes the column narrower.
-      local whole = cell(h, header, { alone = how.alone })
-      if vim.api.nvim_strwidth(whole) <= (widths[i % columns] or 0) then
-        cells[i] = whole
+    local widths = {}
+    for _, row in ipairs(grid) do
+      for column = 1, #row - 1 do -- something is next to it
+        widths[column] = math.max(widths[column] or 0, vim.api.nvim_strwidth(cells[row[column]]))
       end
     end
     local rows = { header and " <leader>" or nil }
-    for i = 1, #cells, columns do
-      local row = " " .. cells[i]
-      for j = i + 1, math.min(i + columns - 1, #cells) do
-        local pad = widths[j - i] - vim.api.nvim_strwidth(cells[j - 1])
-        row = row .. string.rep(" ", pad) .. how.pipe .. cells[j]
+    for _, row in ipairs(grid) do
+      local line = " "
+      for column, i in ipairs(row) do
+        -- A label is only shorter where that makes the column narrower.
+        local whole = cell(hs[i], header, { alone = how.alone })
+        local text = vim.api.nvim_strwidth(whole) <= (widths[column] or 0) and whole or cells[i]
+        local pad = row[column + 1] and string.rep(" ", widths[column] - vim.api.nvim_strwidth(text)) .. how.pipe or ""
+        line = line .. text .. pad
       end
-      if vim.api.nvim_strwidth(row) >= width then
+      if vim.api.nvim_strwidth(line) >= width then
         return nil
       end
-      rows[#rows + 1] = row
+      rows[#rows + 1] = line
     end
     return #rows <= most and rows or nil
   end
