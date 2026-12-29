@@ -13,6 +13,7 @@ walkthrough.
     <leader>sa  go on: accept, review, answer
     <leader>sc  configure: provider, model and effort
     <leader>sx  cancel, while the agent works
+    <leader>sh  hide the sidebar, or show it again
     <leader>sq  exit
 
 Coming from an earlier version: |sherpa-migration|.
@@ -109,7 +110,8 @@ COMMANDS                                                    *sherpa-commands*
                          time in a session, see |sherpa-settings|.
 :Sherpa activity         Move into Chat, or back to the code when you are
                          already in it.
-:Sherpa panel            Show or hide the sidebar.
+:Sherpa panel            Hide the sidebar, or show it again, see
+                         |sherpa-hide|.
 :Sherpa next             Continue after a pause, cancel or error.
 :Sherpa decide [answer]  Answer the pending decision with an option number or
                          free text. Without an argument a prompt opens.
@@ -138,18 +140,22 @@ With the default prefix `<leader>s`:
     <leader>sa  accept, see |:Sherpa|
     <leader>sc  configure the agent, see |sherpa-settings|
     <leader>sx  cancel what the agent is doing
+    <leader>sh  hide the sidebar, or show it again, see |sherpa-hide|
     <leader>sq  exit, after a dialog
 
-setup() maps only <leader>ss. <leader>sa, <leader>sc and <leader>sq are there
-while a session is open, and <leader>sx only while the agent works. It is
-taken away one second after the turn, so that a late press does not change
-your text. The other commands have no default key; map them yourself if you
+setup() maps only <leader>ss. <leader>sa, <leader>sc, <leader>sh and
+<leader>sq are there while a session is open, and <leader>sx only while the
+agent works. It is taken away one second after the turn, so that a late press
+does not change your text. The other commands have no default key; map them yourself if you
 want one: >lua
     vim.keymap.set("n", "]s", "<Cmd>Sherpa next_chunk<CR>")
 <
 Keys that you have mapped are never replaced or removed, also when only one
 buffer has them. The sidebar then shows the command instead of the key, and
-`:checkhealth sherpa` lists them.
+`:checkhealth sherpa` lists them. <leader>sh is often taken, by a search of
+the help. Use `:Sherpa panel` then, or map another key to it: >lua
+    vim.keymap.set("n", "<leader>st", "<Cmd>Sherpa panel<CR>")
+<
 
 ==============================================================================
 CHAT                                                *sherpa-chat* *sherpa-ask*
@@ -425,6 +431,28 @@ A full height split on the right made of three ordinary windows. From the top:
                         like the titles: "─ Status  ● planning (22s) ───"
 
 The title of the Overview shows the agent, the model and the effort.
+
+                                                               *sherpa-hide*
+<leader>sh or `:Sherpa panel` hides all of it, from the code and from the
+sidebar, and the code gets the columns. The same again shows it. You stay in
+the code, or go back to it from the sidebar. Only the view changes: the agent
+goes on working, and the plan, the change under review, your draft, and the
+width and the place where you read Chat are kept. Chat is at its end instead
+when something new came in. The sidebar stays hidden whatever happens, until
+you show it. <leader>ss does that too, and goes to the Message box. In another
+tab the sidebar is shown there.
+
+                                                              *sherpa-windows*
+The sidebar is made of splits, so your window commands work in it. But it only
+shows Sherpa: a file that a picker, |:edit|, |gf| or |CTRL-O| opens in one of
+its windows is shown in the code instead, with the cursor where it was asked
+for. It goes to the window you used last. If that has no file, to another one
+that has, and then in the place of a dashboard or a directory listing. A
+terminal, a list, a file tree, a window with 'winfixbuf', and unsaved text
+that would not be hidden, see 'hidden', stay in view: the file then gets a new
+window. A file that is split off from the sidebar becomes a split of the code.
+Every other split and tab is left as it is, and so is a split that shows Chat
+again.
 
 There is one blank row under the titles of Chat and the Overview and one below
 Chat, also when the text scrolls. Another one is below the Message box.
